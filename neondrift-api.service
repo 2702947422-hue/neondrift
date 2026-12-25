@@ -1,0 +1,25 @@
+[Unit]
+Description=Neon Drift lbapi (MySQL)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/neondrift/api
+EnvironmentFile=/etc/neondrift/api.env
+ExecStart=/usr/bin/node /var/www/neondrift/api/server.js
+Restart=always
+RestartSec=3
+StandardOutput=append:/var/log/neondrift-api.log
+StandardError=append:/var/log/neondrift-api.log
+
+# 简单加固
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

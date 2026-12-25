@@ -1,0 +1,125 @@
+-- 《霓虹漂移》自建后端 MySQL 8.x 建表脚本
+-- 用法：mysql -h <RDS内网地址> -u <管理员> -p < schema.sql
+
+CREATE DATABASE IF NOT EXISTS `neondrift`
+  DEFAULT CHARACTER SET utf8mb4
+  DEFAULT COLLATE utf8mb4_unicode_ci;
+USE `neondrift`;
+
+-- 单机排行榜：同一玩家同一成绩重复上报靠唯一键幂等
+CREATE TABLE IF NOT EXISTS `lb_scores` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `track` VARCHAR(32) NOT NULL DEFAULT '',
+  `name` VARCHAR(32) NOT NULL DEFAULT '',
+  `total` INT NOT NULL DEFAULT 0,
+  `best` INT NOT NULL DEFAULT 0,
+  `drift` INT NOT NULL DEFAULT 0,
+  `model` VARCHAR(32) NOT NULL DEFAULT '',
+  `color` VARCHAR(32) NOT NULL DEFAULT '',
+  `ts` BIGINT NOT NULL DEFAULT 0,
+  `season` BIGINT NOT NULL DEFAULT 0,
+  `created_at` BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_score_dup` (`track`, `name`, `ts`),
+  KEY `idx_track_season_total` (`track`, `season`, `total`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 对战房间
+CREATE TABLE IF NOT EXISTS `lb_rooms` (
+  `id` VARCHAR(8) NOT NULL,
+  `track` VARCHAR(32) NOT NULL DEFAULT 'neon',
+  `laps` INT NOT NULL DEFAULT 3,
+  `state` VARCHAR(16) NOT NULL DEFAULT 'lobby',
+  `host` VARCHAR(64) NOT NULL DEFAULT '',
+  `start_at` BIGINT NOT NULL DEFAULT 0,
+  `created_at` BIGINT NOT NULL DEFAULT 0,
+  `updated_at` BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  KEY `idx_state_updated` (`state`, `updated_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 房间内玩家进度
+CREATE TABLE IF NOT EXISTS `lb_room_players` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `room` VARCHAR(8) NOT NULL,
+  `pid` VARCHAR(64) NOT NULL,
+  `name` VARCHAR(32) NOT NULL DEFAULT '车手',
+  `model` VARCHAR(32) NOT NULL DEFAULT '',
+  `color` VARCHAR(32) NOT NULL DEFAULT '',
+  `lap` INT NOT NULL DEFAULT 1,
+  `prog` DOUBLE NOT NULL DEFAULT 0,
+  `t_ms` BIGINT NOT NULL DEFAULT 0,
+  `fin` TINYINT(1) NOT NULL DEFAULT 0,
+  `seen_at` BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_room_pid` (`room`, `pid`),
+  KEY `idx_room_seen` (`room`, `seen_at`),
+  CONSTRAINT `fk_room_players_room`
+    FOREIGN KEY (`room`) REFERENCES `lb_rooms` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 社交在线玩家 / 好友码
+CREATE TABLE IF NOT EXISTS `lb_players` (
+  `pid` VARCHAR(64) NOT NULL,
+  `name` VARCHAR(32) NOT NULL DEFAULT '车手',
+  `code` VARCHAR(16) NOT NULL,
+  `room` VARCHAR(16) NOT NULL DEFAULT '',
+  `seen_at` BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`pid`),
+  UNIQUE KEY `uq_player_code` (`code`),
+  KEY `idx_seen` (`seen_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 双向好友关系
+CREATE TABLE IF NOT EXISTS `lb_friends` (
+  `owner` VARCHAR(64) NOT NULL,
+  `friend` VARCHAR(64) NOT NULL,
+  `friend_name` VARCHAR(32) NOT NULL DEFAULT '车手',
+  `ts` BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`owner`, `friend`),
+  KEY `idx_friend` (`friend`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 房间邀请
+CREATE TABLE IF NOT EXISTS `lb_invites` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `to_pid` VARCHAR(64) NOT NULL,
+  `from_pid` VARCHAR(64) NOT NULL,
+  `from_name` VARCHAR(32) NOT NULL DEFAULT '好友',
+  `code` VARCHAR(16) NOT NULL DEFAULT '',
+  `track` VARCHAR(32) NOT NULL DEFAULT '',
+  `ts` BIGINT NOT NULL DEFAULT 0,
+  `seen` TINYINT(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  KEY `idx_to_seen_ts` (`to_pid`, `seen`, `ts`),
+  KEY `idx_from_code` (`from_pid`, `code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 云端账号（密码/密保均为 scrypt 哈希）
+CREATE TABLE IF NOT EXISTS `lb_users` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `username` VARCHAR(32) NOT NULL,
+  `pass_hash` VARCHAR(255) NOT NULL DEFAULT '',
+  `sec_q` VARCHAR(120) NOT NULL DEFAULT '',
+  `sec_a_hash` VARCHAR(255) NOT NULL DEFAULT '',
+  `save_data` MEDIUMTEXT NULL,
+  `save_ts` BIGINT NOT NULL DEFAULT 0,
+  `created_at` BIGINT NOT NULL DEFAULT 0,
+  `updated_at` BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_username` (`username`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 多端登录令牌；数据库只存令牌 SHA-256
+CREATE TABLE IF NOT EXISTS `lb_user_tokens` (
+  `token_hash` CHAR(64) NOT NULL,
+  `user_id` BIGINT UNSIGNED NOT NULL,
+  `created_at` BIGINT NOT NULL DEFAULT 0,
+  `last_at` BIGINT NOT NULL DEFAULT 0,
+  `expires_at` BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`token_hash`),
+  KEY `idx_user` (`user_id`),
+  KEY `idx_expires` (`expires_at`),
+  CONSTRAINT `fk_tokens_user`
+    FOREIGN KEY (`user_id`) REFERENCES `lb_users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
