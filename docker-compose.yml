@@ -1,0 +1,52 @@
+# 霓虹漂移 ECS 统一部署（Docker Compose）
+# 端口：前端 10015 -> 容器 80；后端 10010 -> 容器 10010
+# 与 ECS 上其它项目共存：只占用这两个宿主机端口，容器走独立 bridge 网络
+
+name: neondrift
+
+services:
+  api:
+    build:
+      context: ./api
+    image: neondrift-api:latest
+    container_name: neondrift-api
+    restart: unless-stopped
+    env_file:
+      - ./docker/api.env
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      - "10010:10010"
+    networks:
+      - neondrift
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  web:
+    build:
+      context: ../neondriftweb
+      dockerfile: deploy/Dockerfile.web
+    image: neondrift-web:latest
+    container_name: neondrift-web
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      ND_API_BASE: /lbapi
+    ports:
+      - "10015:80"
+    depends_on:
+      - api
+    networks:
+      - neondrift
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+networks:
+  neondrift:
+    driver: bridge
