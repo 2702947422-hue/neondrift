@@ -9,6 +9,7 @@
 - `scripts/smoke-test.js`：上线前后端核心链路冒烟测试
 - `nginx/neondrift.conf`：静态前端 + `/lbapi` 反向代理
 - `neondrift-api.service`：systemd 常驻配置
+- `DOCKER.md` + `docker-compose.yml` + `api/Dockerfile`：Docker 统一部署（前端 10015、后端 10010），与 ECS 上其它项目共存
 
 ## 0. 已验证
 
