@@ -46,6 +46,8 @@ public sealed class ApiEndpoint
             ["roomstart"] = rooms.StartAsync,
             ["roomrematch"] = rooms.RematchAsync,
             ["roomtrack"] = rooms.ChangeTrackAsync,
+            ["roomkick"] = rooms.KickAsync,
+            ["roomlive"] = rooms.ExchangeLiveAsync,
             ["roomleave"] = rooms.LeaveAsync,
             ["social"] = social.SyncAsync,
             ["friendadd"] = social.AddFriendAsync,

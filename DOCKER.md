@@ -132,6 +132,8 @@ sudo docker compose build
 sudo docker compose up -d
 ```
 
+房间对战改版不需要改表，但前后端要一起更新：只更新一边时，准备状态和对手实时位置不会生效。
+
 只改前端时也可以只重建 web：`sudo docker compose up -d --build web`。
 
 ## 8. 数据迁移（旧 CloudBase → MySQL）

@@ -68,8 +68,7 @@ internal static class SmokeTest
         r = await Call(new { op = "roomjoin", pid = pidB, name = "B", code = room });
         Check("B 加入房间", Ok(r) && r["players"]?.AsArray().Count == 2, r);
         r = await Call(new { op = "roompoll", pid = pidB, code = room, prog = 0.42, lap = 2 });
-        Check("B 心跳上报进度", r["players"]?.AsArray().Any(p => Text(p!["pid"]) == pidB
-            && Math.Abs((double)p["prog"]! - 0.42) < 1e-6 && (int)p["lap"]! == 2) == true, r);
+        Check("大厅里的心跳不写比赛进度", (double?)Player(r, pidB)?["prog"] == 0, r);
         r = await Call(new { op = "roomlist", pid = pidA, limit = 24 });
         Check("公共房间列表", Any(r["rooms"], "code", room), r);
 
@@ -86,6 +85,25 @@ internal static class SmokeTest
         r = await Call(new { op = "list", track = "smoke", limit = 50 });
         Check("重复成绩幂等", r["scores"]?.AsArray().Count(s => Text(s!["name"]) == userA) == 1, r);
 
+        r = await Call(new { op = "roompoll", pid = pidB, code = room, ready = true });
+        Check("B 已准备", Player(r, pidB)?["ready"]?.GetValue<bool>() == true, r);
+        r = await Call(new { op = "roomtrack", pid = pidA, code = room, laps = 5 });
+        Check("只改圈数时赛道不变", (int?)r["room"]?["laps"] == 5 && Text(r["room"]?["track"]) == "neon", r);
+        r = await Call(new { op = "roomstart", pid = pidA, code = room });
+        Check("A 开始对战", Text(r["room"]?["state"]) == "race", r);
+        r = await Call(new { op = "roompoll", pid = pidB, code = room, lap = 3, prog = 3, t_ms = 9000, fin = true });
+        Check("发车前的旧完赛标记不生效", (bool?)Player(r, pidB)?["fin"] == false, r);
+        await Call(new { op = "roomlive", pid = pidA, code = room, p = new[] { 1.5, 0, 2, 0.1, 30, 0 }, prog = 0.1 });
+        r = await Call(new { op = "roomlive", pid = pidB, code = room });
+        Check("B 看到 A 的实时位置", (double?)r["players"]?[0]?["p"]?[0] == 1.5, r);
+
+        await Task.Delay(5_200);   // 等倒计时走完
+        await Call(new { op = "roompoll", pid = pidB, code = room, lap = 3, prog = 3, t_ms = 9000, fin = true });
+        r = await Call(new { op = "roompoll", pid = pidB, code = room, lap = 1, prog = 0.5, t_ms = 12000, fin = false });
+        Check("冲线后成绩不再变", (bool?)Player(r, pidB)?["fin"] == true && (long?)Player(r, pidB)?["t"] == 9000, r);
+        r = await Call(new { op = "roomrematch", pid = pidA, code = room });
+        Check("回到大厅", Text(r["room"]?["state"]) == "lobby", r);
+
         r = await Call(new { op = "roomleave", pid = pidB, code = room });
         Check("B 离开房间", Ok(r), r);
         r = await Call(new { op = "roomleave", pid = pidA, code = room });
@@ -94,6 +112,9 @@ internal static class SmokeTest
         Console.WriteLine(_failures == 0 ? "\n全部冒烟测试通过" : $"\n{_failures} 项失败");
         return _failures == 0 ? 0 : 1;
     }
+
+    private static JsonNode? Player(JsonNode r, string pid) =>
+        (r["players"] as JsonArray)?.FirstOrDefault(p => Text(p!["pid"]) == pid);
 
     private static async Task<JsonNode> Call(object payload)
     {

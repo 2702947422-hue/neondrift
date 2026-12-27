@@ -28,6 +28,7 @@ builder.Services
     .AddSingleton<Database>()
     .AddSingleton<SecretHasher>()
     .AddSingleton<LeaderboardService>()
+    .AddSingleton<LiveRooms>()
     .AddSingleton<RoomService>()
     .AddSingleton<SocialService>()
     .AddSingleton<AccountService>()

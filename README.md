@@ -30,6 +30,8 @@ dotnet run --project src/NeonDrift.Tools -- smoke http://127.0.0.1:8787   # 会�
 - `Http/`：单一入口 `/lbapi`（按 `op` 分发）、统一的请求解析和返回格式。
   `JsCoercion` 复刻了原 Node 版对数字、字符串的宽松转换，保证旧客户端发来的各种写法结果一致。
 - `Features/`：排行榜、房间、社交、账号、点券充值五块业务，各自独立。
+  - 房间的准备、切后台、放弃、实时位置、踢人名单只放在内存里（`Rooms/LiveRooms.cs`），不加表也不写库；
+    服务重启后由客户端的下一次心跳补齐。所以**后端只能跑一个实例**，多开会互相看不到这些状态。
 - `Data/`：数据库访问；过期房间和邀请由后台任务每分钟清理一次，不占用请求时间。
 
 ### 从 Node 版升级
@@ -173,7 +175,8 @@ dotnet run --project src/NeonDrift.Tools -- import-pg pg-export.json
 dotnet run --project src/NeonDrift.Tools -- smoke https://<你的域名>
 ```
 
-浏览器验证：游客进游戏、排行榜、注册/登录、云存档刷新重登、开房/加入、好友邀请。
+浏览器验证：游客进游戏、排行榜、注册/登录、云存档刷新重登、开房/加入、好友邀请，
+以及两个人开一局：准备 → 发车 → 能看到对方的车 → 冲线 → 自动回到房间。
 
 ## 7. 回滚
 

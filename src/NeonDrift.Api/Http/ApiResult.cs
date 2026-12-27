@@ -59,6 +59,7 @@ internal sealed class RawJsonConverter : JsonConverter<RawJson>
 [JsonSerializable(typeof(LeaderboardResponse))]
 [JsonSerializable(typeof(RoomResponse))]
 [JsonSerializable(typeof(RoomListResponse))]
+[JsonSerializable(typeof(LiveResponse))]
 [JsonSerializable(typeof(SocialResponse))]
 [JsonSerializable(typeof(FriendsResponse))]
 [JsonSerializable(typeof(InviteSentResponse))]
