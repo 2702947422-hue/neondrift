@@ -59,6 +59,7 @@ public sealed class SocialService(Database db)
     {
         var (pid, target) = (p.PlayerId(), p.FriendCode("target"));
         if (pid.Length == 0) return ApiResult.Error(400, "pid required");
+        if (p.Text("player", 40) is { Length: > 0 } roommate) return await AddRoommateAsync(pid, roommate, p.RoomCode(), now);
         if (target.Length == 0) return ApiResult.Error(400, "好友码不能为空");
 
         var (friend, myName) = await db.QueryMultipleAsync(
@@ -68,7 +69,25 @@ public sealed class SocialService(Database db)
         if (friend is null) return ApiResult.Error(404, "没有这个好友码");
         if (friend.Pid == pid) return ApiResult.Error(400, "不能加自己哦");
 
-        // 双向写：输入好友码即成好友，两边都能互相邀请
+        return await BefriendAsync(pid, myName, friend, now);
+    }
+
+    /// <summary>同一间房里的车手直接加好友，不用好友码；必须两个人此刻都在这间房。</summary>
+    private async Task<ApiResult> AddRoommateAsync(string pid, string target, string room, long now)
+    {
+        if (string.Equals(pid, target, StringComparison.OrdinalIgnoreCase)) return ApiResult.Error(400, "不能加自己哦");
+
+        var seated = await db.QueryAsync<PlayerRow>(
+            "SELECT pid, name FROM lb_room_players WHERE room = @room AND pid IN (@pid, @target)", new { room, pid, target });
+        PlayerRow? Seat(string id) => seated.Find(x => string.Equals(x.Pid, id, StringComparison.OrdinalIgnoreCase));
+        if (Seat(pid) is not { } me) return ApiResult.Error(403, "你已经不在这间房里了");
+        if (Seat(target) is not { } friend) return ApiResult.Error(404, "对方已经离开房间");
+        return await BefriendAsync(pid, me.Name, friend, now);
+    }
+
+    /// <summary>双向写：一方添加即成好友，两边都能互相邀请。</summary>
+    private async Task<ApiResult> BefriendAsync(string pid, string? myName, PlayerRow friend, long now)
+    {
         var friends = await db.QueryAsync<FriendRow>(
             """
             INSERT INTO lb_friends (owner, friend, friend_name, ts)

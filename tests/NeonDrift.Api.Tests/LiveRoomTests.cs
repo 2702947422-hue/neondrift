@@ -92,6 +92,16 @@ public class LiveRoomTests
     }
 
     [Fact]
+    public void Profile_KeepsLastValues_WhenHeartbeatOmitsThem()
+    {
+        var room = new LiveRoom();
+        room.UpdateProfile("a", "f-race", "老练车手", busy: true);
+        room.UpdateProfile("A", null, null, busy: false);
+        var player = room.Of("a");
+        Assert.Equal(("f-race", "老练车手", false), (player.Look, player.Title, player.Busy));
+    }
+
+    [Fact]
     public void KickedPlayer_CannotReturnForTenMinutes()
     {
         var room = new LiveRoom();

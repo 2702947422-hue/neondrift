@@ -85,6 +85,15 @@ internal static class SmokeTest
         r = await Call(new { op = "list", track = "smoke", limit = 50 });
         Check("重复成绩幂等", r["scores"]?.AsArray().Count(s => Text(s!["name"]) == userA) == 1, r);
 
+        r = await Call(new { op = "roompoll", pid = pidB, code = room, ready = false, look = "f-race", title = "新手车手", busy = true });
+        Check("房间里能看到 B 的人物和状态", Text(Player(r, pidB)?["look"]) == "f-race" && (bool?)Player(r, pidB)?["busy"] == true, r);
+        r = await Call(new { op = "roomstart", pid = pidA, code = room });
+        Check("有人没准备时不能开始", Text(r["error"]).Contains("没准备"), r);
+        await Call(new { op = "frienddel", pid = pidA, target = pidB });
+        r = await Call(new { op = "friendadd", pid = pidA, player = pidB, code = room });
+        Check("同房间直接加好友，不用好友码", Ok(r) && Any(r["friends"], "pid", pidB), r);
+        r = await Call(new { op = "friendadd", pid = pidA, player = "pid-c-" + now, code = room });
+        Check("不在房间里的人不能这样加", !Ok(r), r);
         r = await Call(new { op = "roompoll", pid = pidB, code = room, ready = true });
         Check("B 已准备", Player(r, pidB)?["ready"]?.GetValue<bool>() == true, r);
         r = await Call(new { op = "roomtrack", pid = pidA, code = room, laps = 5 });

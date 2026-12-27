@@ -74,9 +74,13 @@ public sealed record RoomInfo(
 /// <param name="Slot">进房先后，用来排发车位。</param>
 /// <param name="Wait">开赛后才进来，等下一局。</param>
 /// <param name="Out">放弃了本局。</param>
+/// <param name="Busy">正在车库换车。</param>
+/// <param name="Look">人物形象代号；旧版客户端为空。</param>
+/// <param name="Title">车手头衔。</param>
 public sealed record RoomPlayer(
     string Pid, string Name, string Model, string Color, int Lap, double Prog, long T, bool Fin, bool Online, int Rank,
-    int Slot, bool Ready, bool Away, bool Wait, bool Out);
+    int Slot, bool Ready, bool Away, bool Wait, bool Out,
+    bool Busy, string Look, string Title);
 
 /// <param name="At">采样时刻（服务器时间）。</param>
 /// <param name="P">x, y, z, 朝向, x 方向速度, z 方向速度。</param>

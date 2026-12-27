@@ -97,6 +97,7 @@ public sealed class RoomService(Database db, LiveRooms live)
                         model = p.Text("model", 8), color = p.Text("color", 16),
                         lap = 1, prog = 0d, tMs = 0L, fin = false,
                     });
+                UpdateProfile(code, pid, p);
                 return await SnapshotAsync(code, pid, now, state);
             }
             catch (MySqlException e) when (Database.IsDuplicateKey(e))
@@ -174,7 +175,11 @@ public sealed class RoomService(Database db, LiveRooms live)
                 name = p.PlayerName(), model = p.Text("model", 8), color = p.Text("color", 16),
                 lap = racing ? 0 : 1, prog = 0d, tMs = 0L, fin = false,
             });
-        if (state.Room is { } room) live.Get(code).Heartbeat(room, pid, ReadyOf(p), away: false, gaveUp: false, now);
+        if (state.Room is { } room)
+        {
+            live.Get(code).Heartbeat(room, pid, ReadyOf(p), away: false, gaveUp: false, now);
+            UpdateProfile(code, pid, p);
+        }
         return await SnapshotOrClosedAsync(code, pid, now, state);
     }
 
@@ -223,6 +228,7 @@ public sealed class RoomService(Database db, LiveRooms live)
         {
             var gaveUp = p.Truthy("out") && (race == 0 || race == room.StartAt);
             live.Get(code).Heartbeat(room, pid, ReadyOf(p), p.Truthy("away"), gaveUp, now);
+            UpdateProfile(code, pid, p);
         }
         return await SnapshotOrClosedAsync(code, pid, now, state);
     }
@@ -249,6 +255,12 @@ public sealed class RoomService(Database db, LiveRooms live)
         var state = await QueryAsHostAsync(code, pid, "只有房主可以开始对战");
         if (state.Room!.State == RoomRules.Race) return await SnapshotAsync(code, pid, now, state);
         if (state.Players.Count == 0) return ApiResult.Error(400, "房间里还没有人");
+
+        // 全员准备才能发车；已经掉线、只是还没被清掉的人不算
+        var seats = live.Get(code);
+        var notReady = state.Players.Count(x =>
+            !SamePid(x.Pid, pid) && now - x.SeenAt < seats.TimeoutOf(x.Pid) && seats.Of(x.Pid).Ready == false);
+        if (notReady > 0) return ApiResult.Error(409, $"还有 {notReady} 位车手没准备");
 
         state = await QueryRoomAsync(
             "UPDATE lb_rooms SET state = 'race', start_at = @startAt, updated_at = @now WHERE id = @code;" + ResetPlayers + SelectRoom,
@@ -387,11 +399,18 @@ public sealed class RoomService(Database db, LiveRooms live)
                     return new RoomPlayer(
                         x.Pid, NameOf(x.Name), x.Model, x.Color, x.Waiting ? 1 : x.Lap, x.Prog, x.TMs, x.Fin,
                         now - x.SeenAt < RoomRules.OnlineWindowMs, i + 1,
-                        slots[x.Pid], p.Ready ?? true, p.Away, racing && x.Waiting, racing && p.GaveUpAt > 0);
+                        slots[x.Pid], p.Ready ?? true, p.Away, racing && x.Waiting, racing && p.GaveUpAt > 0,
+                        p.Busy, p.Look, p.Title);
                 })
                 .ToList(),
         };
     }
+
+    private void UpdateProfile(string code, string pid, Payload p) => live.Get(code).UpdateProfile(
+        pid,
+        p.Has("look") ? p.TextOrEmpty("look", 16) : null,
+        p.Has("title") ? p.TextOrEmpty("title", 24) : null,
+        p.Truthy("busy"));
 
     /// <summary>下一任房主：优先进房最早且此刻在线的人。</summary>
     private static string NextHost(List<RoomPlayerRow> players, long now) =>

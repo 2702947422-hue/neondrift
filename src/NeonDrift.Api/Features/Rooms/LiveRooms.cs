@@ -5,7 +5,7 @@ using NeonDrift.Api.Http;
 namespace NeonDrift.Api.Features.Rooms;
 
 /// <summary>
-/// 房间里转瞬即逝的状态：是否准备、是否切到后台、车的实时位置、本局关门时刻。
+/// 房间里转瞬即逝的状态：是否准备、是否切到后台、人物形象、车的实时位置、本局关门时刻。
 /// 只放内存、不落库 —— 位置每秒上报好几次，写数据库既慢又没有保留价值；
 /// 进程重启后，客户端下一次心跳就会把这些状态补回来。
 /// </summary>
@@ -33,6 +33,12 @@ internal sealed class LivePlayer
     /// <summary>null = 旧版客户端，不会上报准备状态。</summary>
     public bool? Ready { get; set; }
     public bool Away { get; set; }
+    /// <summary>正在车库换车。</summary>
+    public bool Busy { get; set; }
+    /// <summary>人物形象代号（性别-套装，如 f-race），由客户端解释；旧版客户端为空。</summary>
+    public string Look { get; set; } = "";
+    /// <summary>车手头衔。</summary>
+    public string Title { get; set; } = "";
     /// <summary>本局结束（冲线、超时或放弃）的时刻，0 表示还在跑。</summary>
     public long FinishedAt { get; set; }
     public long GaveUpAt { get; set; }
@@ -67,6 +73,18 @@ internal sealed class LiveRoom
             player.Ready = ready ?? player.Ready;
             player.Away = away;
             if (gaveUp && player.GaveUpAt == 0) player.GaveUpAt = now;
+        }
+    }
+
+    /// <summary>更新车手名片；look / title 为 null 表示这次没带，保持原值。</summary>
+    public void UpdateProfile(string pid, string? look, string? title, bool busy)
+    {
+        lock (_gate)
+        {
+            var player = PlayerOf(pid);
+            player.Look = look ?? player.Look;
+            player.Title = title ?? player.Title;
+            player.Busy = busy;
         }
     }
 
