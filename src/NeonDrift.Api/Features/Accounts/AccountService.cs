@@ -14,7 +14,7 @@ public sealed partial class AccountService(Database db, SecretHasher hasher)
 {
     private const long TokenTtlMs = 180 * 86_400_000L;
     private const int MaxSaveChars = 280_000;
-    private const string SessionExpired = "登录已过期，请重新登录";
+    internal const string SessionExpired = "登录已过期，请重新登录";
 
     private static readonly JsonSerializerOptions CompactJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -166,6 +166,10 @@ public sealed partial class AccountService(Database db, SecretHasher hasher)
     }
 
     // ---------------------------------------------------------------- 令牌
+
+    /// <summary>请求所带令牌对应的账号 ID；未登录或已过期返回 null。</summary>
+    internal async Task<long?> FindUserIdAsync(Payload p, long now) =>
+        (await AuthenticateAsync(p, now, renew: true, "u.id"))?.Id;
 
     /// <param name="columns">要读取的列（代码内常量）；存档很大，不需要时不要带上。</param>
     private async Task<UserRow?> AuthenticateAsync(Payload p, long now, bool renew, string columns)

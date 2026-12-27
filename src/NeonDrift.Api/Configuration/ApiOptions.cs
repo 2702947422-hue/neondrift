@@ -5,7 +5,8 @@ namespace NeonDrift.Api.Configuration;
 /// <summary>
 /// 运行配置。变量名与旧 Node 版完全一致，现有的 api.env 可以直接沿用。
 /// </summary>
-public sealed record ApiOptions(string Host, int Port, string CorsOrigin, string ConnectionString)
+/// <param name="PayMockEnabled">演示支付（不花钱直接到账点券）。变量 PAY_MOCK_ENABLED=0 时关闭。</param>
+public sealed record ApiOptions(string Host, int Port, string CorsOrigin, string ConnectionString, bool PayMockEnabled)
 {
     /// <summary>云存档上限约 280KB，1MB 足够。</summary>
     public const int MaxBodyBytes = 1024 * 1024;
@@ -33,7 +34,8 @@ public sealed record ApiOptions(string Host, int Port, string CorsOrigin, string
             Text(env, "HOST", "127.0.0.1"),
             Number(env, "PORT", 8787),
             Text(env, "CORS_ORIGIN", "*"),
-            db.ConnectionString);
+            db.ConnectionString,
+            env["PAY_MOCK_ENABLED"] != "0");
     }
 
     private static string Text(IConfiguration env, string key, string fallback) =>

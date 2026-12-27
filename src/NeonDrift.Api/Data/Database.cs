@@ -30,6 +30,14 @@ public sealed class Database(MySqlDataSource source)
             return await read(grid);
         });
 
+    /// <summary>在事务里执行；action 里没有调用 CommitAsync 就自动回滚。断线会整体重试，action 必须可重复执行。</summary>
+    public Task<T> InTransactionAsync<T>(Func<MySqlConnection, MySqlTransaction, Task<T>> action) =>
+        RunAsync(async connection =>
+        {
+            await using var transaction = await connection.BeginTransactionAsync();
+            return await action(connection, transaction);
+        });
+
     /// <summary>
     /// 数据库重启 / 主备切换后，池里会留下已断开的连接，要到使用时才会发现。
     /// 这种情况清空连接池并用新连接重试一次；本项目的写入都是幂等的（唯一键 / 覆盖式更新）。

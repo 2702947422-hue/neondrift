@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using NeonDrift.Api.Features.Accounts;
 using NeonDrift.Api.Features.Leaderboard;
+using NeonDrift.Api.Features.Recharge;
 using NeonDrift.Api.Features.Rooms;
 using NeonDrift.Api.Features.Social;
 
@@ -62,6 +63,11 @@ internal sealed class RawJsonConverter : JsonConverter<RawJson>
 [JsonSerializable(typeof(FriendsResponse))]
 [JsonSerializable(typeof(InviteSentResponse))]
 [JsonSerializable(typeof(AccountResponse))]
+[JsonSerializable(typeof(WalletResponse))]
+[JsonSerializable(typeof(OrderListResponse))]
+[JsonSerializable(typeof(OrderCreatedResponse))]
+[JsonSerializable(typeof(PaymentResponse))]
+[JsonSerializable(typeof(RechargeError))]
 internal sealed partial class ApiJsonContext : JsonSerializerContext;
 
 internal static class ApiJson

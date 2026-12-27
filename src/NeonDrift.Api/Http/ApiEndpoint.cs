@@ -5,6 +5,7 @@ using NeonDrift.Api.Configuration;
 using NeonDrift.Api.Data;
 using NeonDrift.Api.Features.Accounts;
 using NeonDrift.Api.Features.Leaderboard;
+using NeonDrift.Api.Features.Recharge;
 using NeonDrift.Api.Features.Rooms;
 using NeonDrift.Api.Features.Social;
 
@@ -23,15 +24,16 @@ public sealed class ApiEndpoint
     private readonly FrozenDictionary<string, OperationHandler> _operations;
     private readonly LeaderboardService _leaderboard;
     private readonly AccountService _accounts;
+    private readonly RechargeService _recharge;
     private readonly Database _db;
     private readonly ApiOptions _options;
     private readonly ILogger<ApiEndpoint> _logger;
 
     public ApiEndpoint(
         LeaderboardService leaderboard, RoomService rooms, SocialService social, AccountService accounts,
-        Database db, ApiOptions options, ILogger<ApiEndpoint> logger)
+        RechargeService recharge, Database db, ApiOptions options, ILogger<ApiEndpoint> logger)
     {
-        (_leaderboard, _accounts, _db, _options, _logger) = (leaderboard, accounts, db, options, logger);
+        (_leaderboard, _accounts, _recharge, _db, _options, _logger) = (leaderboard, accounts, recharge, db, options, logger);
 
         // 旧客户端同时存在 roomjoin / room_join 两种写法，查表前统一去掉下划线
         _operations = new Dictionary<string, OperationHandler>
@@ -133,6 +135,8 @@ public sealed class ApiEndpoint
 
         if (op.StartsWith("auth", StringComparison.Ordinal))
             return await _accounts.HandleAsync(op, payload, now);
+        if (op.StartsWith("recharge", StringComparison.Ordinal))
+            return await _recharge.HandleAsync(op, payload, now);
 
         if (!_operations.TryGetValue(op.Replace("_", ""), out var handler))
             return await _leaderboard.ListAsync(payload, now); // 未知 op 一律当读榜

@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace NeonDrift.Tools;
 
-/// <summary>对运行中的接口走一遍核心链路：榜单、账号、好友、房间、邀请。</summary>
+/// <summary>对运行中的接口走一遍核心链路：榜单、账号、点券、好友、房间、邀请。</summary>
 internal static class SmokeTest
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
@@ -38,6 +38,20 @@ internal static class SmokeTest
         Check("密保重置密码", Ok(r), r);
         r = await Call(new { op = "authlogin", username = userA, password = "newpass123" });
         Check("新密码登录", Ok(r), r);
+
+        token = Text(r["token"]);
+        r = await Call(new { op = "recharge_balance", token });
+        Check("点券钱包（失败多半是没执行 recharge.sql）", Ok(r) && (long?)r["cp"] == 0, r);
+        if ((bool?)r["mockEnabled"] == true)
+        {
+            r = await Call(new { op = "recharge_create", token, amountYuan = 6 });
+            Check("点券下单", Ok(r) && (long?)r["cp"] == 600, r);
+            var orderNo = Text(r["orderNo"]);
+            r = await Call(new { op = "recharge_pay_mock", token, orderNo });
+            Check("演示支付到账", Ok(r) && (long?)r["cp"] == 600, r);
+            r = await Call(new { op = "recharge_pay_mock", token, orderNo });
+            Check("重复支付不重复到账", (bool?)r["idempotent"] == true && (long?)r["cp"] == 600, r);
+        }
 
         r = await Call(new { op = "social", pid = pidA, name = "A" });
         Check("A 分配好友码", Ok(r) && Text(r["code"]).Length == 6, r);
