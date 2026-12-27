@@ -123,3 +123,51 @@ CREATE TABLE IF NOT EXISTS `lb_user_tokens` (
   CONSTRAINT `fk_tokens_user`
     FOREIGN KEY (`user_id`) REFERENCES `lb_users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- =====================================================================
+-- 充值 / 点券系统（1 元 = 100 点券，金额按分存储）
+-- 已有库单独执行 recharge.sql 即可，下面内容保持一致。
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS `nd_wallet` (
+  `user_id`        BIGINT UNSIGNED NOT NULL,
+  `cp_balance`     INT UNSIGNED NOT NULL DEFAULT 0,
+  `total_cny_fen`  INT UNSIGNED NOT NULL DEFAULT 0,
+  `updated_at`     BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`user_id`),
+  CONSTRAINT `fk_wallet_user`
+    FOREIGN KEY (`user_id`) REFERENCES `lb_users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `nd_orders` (
+  `id`           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `order_no`     VARCHAR(40) NOT NULL,
+  `user_id`      BIGINT UNSIGNED NOT NULL,
+  `amount_fen`   INT UNSIGNED NOT NULL,
+  `cp`           INT UNSIGNED NOT NULL,
+  `channel`      VARCHAR(16) NOT NULL DEFAULT 'mock',
+  `status`       VARCHAR(16) NOT NULL DEFAULT 'pending',
+  `trade_no`     VARCHAR(64) NOT NULL DEFAULT '',
+  `created_at`   BIGINT NOT NULL DEFAULT 0,
+  `paid_at`      BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_order_no` (`order_no`),
+  KEY `idx_user_created` (`user_id`, `created_at`),
+  KEY `idx_status_created` (`status`, `created_at`),
+  CONSTRAINT `fk_orders_user`
+    FOREIGN KEY (`user_id`) REFERENCES `lb_users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `nd_wallet_log` (
+  `id`            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id`       BIGINT UNSIGNED NOT NULL,
+  `change_cp`     INT NOT NULL,
+  `balance_after` INT UNSIGNED NOT NULL,
+  `reason`        VARCHAR(32) NOT NULL DEFAULT 'recharge',
+  `order_no`      VARCHAR(40) NOT NULL DEFAULT '',
+  `remark`        VARCHAR(120) NOT NULL DEFAULT '',
+  `created_at`    BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  KEY `idx_user_time` (`user_id`, `created_at`),
+  KEY `idx_order` (`order_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

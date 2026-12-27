@@ -1129,6 +1129,187 @@ async function opAuth(op, p) {
   return reply(400, { ok: false, err: 'unknown auth op' });
 }
 
+/* =========================================================
+   充值 / 点券：1 元 = 100 点券
+   - 余额、订单、流水全部在 MySQL，客户端不能自报充值到账。
+   - mock 渠道仅用于开发 / 演示（环境变量 PAY_MOCK_ENABLED=0 可关）。
+   - 接入微信 / 支付宝后：下单走渠道，支付回调验签通过后，
+     在事务里调用 creditPaidOrder() 即可，幂等由订单状态机保证。
+   ========================================================= */
+const CP_PER_YUAN = 100;
+const PAY_MOCK_ENABLED = process.env.PAY_MOCK_ENABLED !== '0';
+const PAY_MIN_FEN = 100;      // 单笔最低 1 元
+const PAY_MAX_FEN = 500000;   // 单笔最高 5000 元
+
+function genOrderNo(now) {
+  const d = new Date(now);
+  const p2 = (n) => String(n).padStart(2, '0');
+  const ymd = '' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) +
+    p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds());
+  return 'ND' + ymd + crypto.randomBytes(4).toString('hex');
+}
+
+function orderDTO(r) {
+  const fen = Number(r.amount_fen) || 0;
+  return {
+    orderNo: r.order_no,
+    amountFen: fen,
+    amountYuan: fen / 100,
+    cp: Number(r.cp) || 0,
+    channel: r.channel,
+    status: r.status,
+    tradeNo: r.trade_no || '',
+    createdAt: Number(r.created_at) || 0,
+    paidAt: Number(r.paid_at) || 0,
+  };
+}
+
+async function ensureWallet(conn, userId, now) {
+  await conn.query(
+    'INSERT IGNORE INTO nd_wallet (user_id,cp_balance,total_cny_fen,updated_at) VALUES (?,0,0,?)',
+    [userId, now]
+  );
+}
+
+// 把一笔已确认收款的订单入账：行锁 + 订单状态机 + 流水，重复确认只到账一次。
+// 调用方负责事务提交 / 回滚。
+async function creditPaidOrder(conn, order, tradeNo, now) {
+  if (order.status === 'paid') {
+    const [w] = await conn.query('SELECT cp_balance FROM nd_wallet WHERE user_id=? LIMIT 1', [order.user_id]);
+    return { idempotent: true, balance: w[0] ? Number(w[0].cp_balance) : Number(order.cp) || 0, order };
+  }
+  if (order.status !== 'pending') {
+    const e = new Error('订单状态不可支付：' + order.status);
+    e.code = 'BAD_STATE';
+    throw e;
+  }
+  await ensureWallet(conn, order.user_id, now);
+  await conn.query(
+    `UPDATE nd_wallet
+        SET cp_balance = cp_balance + ?,
+            total_cny_fen = total_cny_fen + ?,
+            updated_at = ?
+      WHERE user_id = ?`,
+    [order.cp, order.amount_fen, now, order.user_id]
+  );
+  const [wrows] = await conn.query('SELECT cp_balance FROM nd_wallet WHERE user_id=? LIMIT 1', [order.user_id]);
+  const balance = Number(wrows[0].cp_balance) || 0;
+  await conn.query(
+    "UPDATE nd_orders SET status='paid', trade_no=?, paid_at=? WHERE id=? AND status='pending'",
+    [tradeNo || order.trade_no || '', now, order.id]
+  );
+  await conn.query(
+    `INSERT INTO nd_wallet_log (user_id,change_cp,balance_after,reason,order_no,remark,created_at)
+     VALUES (?,?,?,'recharge',?,'',?)`,
+    [order.user_id, order.cp, balance, order.order_no, now]
+  );
+  order.status = 'paid';
+  order.paid_at = now;
+  return { idempotent: false, balance, order };
+}
+
+async function opRecharge(op, p) {
+  const now = Date.now();
+  const token = pick(p.token || '', 80);
+  const auth = await authByToken(token, now, true);
+  if (!auth || auth.expired) return reply(401, { ok: false, err: '登录已过期，请重新登录' });
+  const uid = auth.id;
+
+  if (op === 'recharge_balance') {
+    await pool.query(
+      'INSERT IGNORE INTO nd_wallet (user_id,cp_balance,total_cny_fen,updated_at) VALUES (?,0,0,?)',
+      [uid, now]
+    );
+    const [wrows] = await pool.query(
+      'SELECT cp_balance,total_cny_fen FROM nd_wallet WHERE user_id=? LIMIT 1', [uid]
+    );
+    const [orders] = await pool.query(
+      `SELECT order_no,amount_fen,cp,channel,status,trade_no,created_at,paid_at
+         FROM nd_orders WHERE user_id=? ORDER BY id DESC LIMIT 50`, [uid]
+    );
+    const w = wrows[0] || {};
+    return reply(200, {
+      ok: true,
+      cp: Number(w.cp_balance) || 0,
+      totalFen: Number(w.total_cny_fen) || 0,
+      rate: CP_PER_YUAN,
+      mockEnabled: PAY_MOCK_ENABLED,
+      orders: orders.map(orderDTO),
+    });
+  }
+
+  if (op === 'recharge_create') {
+    // 金额优先用整数分 amountFen；否则按元 amountYuan（最多两位小数）换算。
+    let fen;
+    if (p.amountFen != null && p.amountFen !== '') fen = Math.round(Number(p.amountFen));
+    else fen = Math.round(Number(p.amountYuan) * 100);
+    if (!isFinite(fen) || fen < PAY_MIN_FEN || fen > PAY_MAX_FEN) {
+      return reply(400, { ok: false, err: '充值金额需在 1 ~ 5000 元之间' });
+    }
+    let channel = String(p.channel || 'mock');
+    if (!['mock', 'wechat', 'alipay'].includes(channel)) channel = 'mock';
+    if (channel === 'wechat' || channel === 'alipay') {
+      // 真实下单需要商户号 / 密钥与异步回调；未配置前明确返回，不生成无法支付的假单。
+      return reply(503, { ok: false, err: '微信 / 支付宝支付尚未开通，当前可使用演示支付', channel });
+    }
+    if (!PAY_MOCK_ENABLED) return reply(503, { ok: false, err: '演示支付已关闭' });
+
+    const cp = Math.round((fen / 100) * CP_PER_YUAN);
+    const orderNo = genOrderNo(now);
+    await pool.query(
+      `INSERT INTO nd_orders (order_no,user_id,amount_fen,cp,channel,status,created_at)
+       VALUES (?,?,?,?,?,'pending',?)`,
+      [orderNo, uid, fen, cp, channel, now]
+    );
+    return reply(200, {
+      ok: true, orderNo, amountFen: fen, amountYuan: fen / 100,
+      cp, channel, status: 'pending',
+    });
+  }
+
+  if (op === 'recharge_pay_mock') {
+    if (!PAY_MOCK_ENABLED) return reply(503, { ok: false, err: '演示支付已关闭' });
+    const orderNo = pick(p.orderNo || '', 40);
+    if (!orderNo) return reply(400, { ok: false, err: '缺少订单号' });
+
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [ors] = await conn.query('SELECT * FROM nd_orders WHERE order_no=? FOR UPDATE', [orderNo]);
+      const order = ors[0];
+      if (!order || order.user_id !== uid) {
+        await conn.rollback();
+        return reply(404, { ok: false, err: '订单不存在' });
+      }
+      const r = await creditPaidOrder(conn, order, 'MOCK' + now, now);
+      await conn.commit();
+      return reply(200, {
+        ok: true,
+        idempotent: r.idempotent,
+        cp: r.balance,
+        gained: Number(order.cp) || 0,
+        order: orderDTO(r.order),
+      });
+    } catch (e) {
+      await conn.rollback().catch(() => {});
+      if (e && e.code === 'BAD_STATE') return reply(400, { ok: false, err: e.message });
+      throw e;
+    } finally {
+      conn.release();
+    }
+  }
+
+  if (op === 'recharge_orders') {
+    const [orders] = await pool.query(
+      `SELECT order_no,amount_fen,cp,channel,status,trade_no,created_at,paid_at
+         FROM nd_orders WHERE user_id=? ORDER BY id DESC LIMIT 50`, [uid]
+    );
+    return reply(200, { ok: true, orders: orders.map(orderDTO) });
+  }
+
+  return reply(400, { ok: false, err: 'unknown recharge op' });
+}
+
 exports.main = async (event) => {
   const p = readPayload(event);
   const op = String(p.op || (p.total != null ? 'submit' : 'list')).toLowerCase();
@@ -1145,6 +1326,8 @@ exports.main = async (event) => {
     if (op === 'roomleave' || op === 'room_leave') return await opRoomLeave(p, now);
 
     if (op.startsWith('auth')) return await opAuth(op, p);
+
+    if (op.startsWith('recharge')) return await opRecharge(op, p);
 
     if (op === 'social') return await opSocial(p, now);
     if (op === 'friendadd' || op === 'friend_add') return await opFriendAdd(p, now);
