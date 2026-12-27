@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>NeonDrift.Api</RootNamespace>
+    <!-- 并发量不大但常驻，工作站 GC 更省内存；启动后由分层 PGO 优化热点 -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="NeonDrift.Api.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <PackageReference Include="Dapper" Version="2.1.100" />
+    <PackageReference Include="MySqlConnector" Version="3.1.0" />
+  </ItemGroup>
+</Project>

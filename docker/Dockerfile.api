@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1
+# 霓虹漂移后端镜像（.NET 9 + MySQL），构建上下文是仓库根目录
+FROM mcr.microsoft.com/dotnet/sdk:9.0-alpine AS build
+WORKDIR /repo
+
+# 先只拷工程文件还原依赖：业务代码改动不会让这一层缓存失效
+COPY Directory.Build.props ./
+COPY src/NeonDrift.Api/NeonDrift.Api.csproj src/NeonDrift.Api/
+COPY src/NeonDrift.Tools/NeonDrift.Tools.csproj src/NeonDrift.Tools/
+RUN dotnet restore src/NeonDrift.Api && dotnet restore src/NeonDrift.Tools
+
+COPY src/ src/
+RUN dotnet publish src/NeonDrift.Api -c Release -o /out/api --no-restore \
+ && dotnet publish src/NeonDrift.Tools -c Release -o /out/tools --no-restore
+
+# 运维工具（数据迁移、冒烟）：docker compose run --rm tools <命令>
+FROM mcr.microsoft.com/dotnet/runtime:9.0-alpine AS tools
+WORKDIR /data
+COPY --from=build /out/tools /tools
+ENTRYPOINT ["dotnet", "/tools/neondrift-tools.dll"]
+
+FROM mcr.microsoft.com/dotnet/aspnet:9.0-alpine AS api
+# icu：昵称清洗要按语言规则比较字符，alpine 基础镜像默认不带；tzdata：TZ 生效
+RUN apk add --no-cache icu-libs tzdata
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
+    TZ=Asia/Shanghai \
+    HOST=0.0.0.0 \
+    PORT=10010
+WORKDIR /app
+COPY --from=build /out/api ./
+USER $APP_UID
+EXPOSE 10010
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD wget -q -O /dev/null "http://127.0.0.1:${PORT}/healthz" || exit 1
+ENTRYPOINT ["dotnet", "NeonDrift.Api.dll"]

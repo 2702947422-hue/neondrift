@@ -1,0 +1,102 @@
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+
+namespace NeonDrift.Tools;
+
+/// <summary>对运行中的接口走一遍核心链路：榜单、账号、好友、房间、邀请。</summary>
+internal static class SmokeTest
+{
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static string _url = "";
+    private static int _failures;
+
+    public static async Task<int> RunAsync(string baseUrl)
+    {
+        _url = baseUrl.TrimEnd('/') + "/lbapi";
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var stamp = (now % 100_000).ToString("D5");
+        var (userA, userB) = ("车手A" + stamp, "车手B" + stamp);
+        var (pidA, pidB) = ("pid-a-" + now, "pid-b-" + now);
+
+        var r = await Call(new { op = "list", track = "neon" });
+        Check("读取榜单", r["scores"] is JsonArray, r);
+
+        r = await Call(new { op = "authregister", username = userA, password = "secret123", secq = "我的车？", seca = "911" });
+        Check("A 注册并返回 token", Ok(r) && r["token"] is not null, r);
+        var token = Text(r["token"]);
+        r = await Call(new { op = "authsave", token, data = new { v = 1, ts = now, keys = new { nd_name = userA } } });
+        Check("A 云存档上传", Ok(r), r);
+        r = await Call(new { op = "authload", token });
+        Check("A 云存档恢复", Ok(r) && Text(r["save"]?["keys"]?["nd_name"]) == userA, r);
+        r = await Call(new { op = "authregister", username = userB, password = "secret123", secq = "城市？", seca = "长治" });
+        Check("B 注册", Ok(r), r);
+        r = await Call(new { op = "authlogin", username = userA, password = "secret123" });
+        Check("A 密码登录", Ok(r) && r["token"] is not null, r);
+        r = await Call(new { op = "authsecq", username = userA });
+        Check("读取密保问题", Text(r["q"]) == "我的车？", r);
+        r = await Call(new { op = "authreset", username = userA, seca = "911", password = "newpass123" });
+        Check("密保重置密码", Ok(r), r);
+        r = await Call(new { op = "authlogin", username = userA, password = "newpass123" });
+        Check("新密码登录", Ok(r), r);
+
+        r = await Call(new { op = "social", pid = pidA, name = "A" });
+        Check("A 分配好友码", Ok(r) && Text(r["code"]).Length == 6, r);
+        r = await Call(new { op = "social", pid = pidB, name = "B" });
+        Check("B 分配好友码", Ok(r) && Text(r["code"]).Length == 6, r);
+        r = await Call(new { op = "friendadd", pid = pidA, target = Text(r["code"]) });
+        Check("A 添加 B 为好友", Ok(r) && Any(r["friends"], "pid", pidB), r);
+        r = await Call(new { op = "social", pid = pidB, name = "B" });
+        Check("B 的好友列表出现 A（双向）", Any(r["friends"], "pid", pidA), r);
+
+        r = await Call(new { op = "roomcreate", pid = pidA, name = "A", track = "neon", laps = 3 });
+        var room = Text(r["room"]?["code"]);
+        Check("A 创建房间", Ok(r) && room.Length > 0, r);
+        r = await Call(new { op = "roomjoin", pid = pidB, name = "B", code = room });
+        Check("B 加入房间", Ok(r) && r["players"]?.AsArray().Count == 2, r);
+        r = await Call(new { op = "roompoll", pid = pidB, code = room, prog = 0.42, lap = 2 });
+        Check("B 心跳上报进度", r["players"]?.AsArray().Any(p => Text(p!["pid"]) == pidB
+            && Math.Abs((double)p["prog"]! - 0.42) < 1e-6 && (int)p["lap"]! == 2) == true, r);
+        r = await Call(new { op = "roomlist", pid = pidA, limit = 24 });
+        Check("公共房间列表", Any(r["rooms"], "code", room), r);
+
+        r = await Call(new { op = "invite", pid = pidA, name = "A", code = room, to = new[] { pidB } });
+        Check("A 邀请 B", (int?)r["sent"] == 1, r);
+        r = await Call(new { op = "social", pid = pidB, name = "B" });
+        Check("B 收到邀请", Any(r["invites"], "code", room), r);
+        r = await Call(new { op = "inviteack", pid = pidB });
+        Check("邀请全部已读", Ok(r), r);
+
+        r = await Call(new { op = "submit", track = "smoke", name = userA, total = 82000, best = 40100, drift = 1200, ts = now });
+        Check("成绩上报", Any(r["scores"], "name", userA), r);
+        await Call(new { op = "submit", track = "smoke", name = userA, total = 82000, ts = now });
+        r = await Call(new { op = "list", track = "smoke", limit = 50 });
+        Check("重复成绩幂等", r["scores"]?.AsArray().Count(s => Text(s!["name"]) == userA) == 1, r);
+
+        r = await Call(new { op = "roomleave", pid = pidB, code = room });
+        Check("B 离开房间", Ok(r), r);
+        r = await Call(new { op = "roomleave", pid = pidA, code = room });
+        Check("A 离开后空房关闭", (bool?)r["closed"] == true, r);
+
+        Console.WriteLine(_failures == 0 ? "\n全部冒烟测试通过" : $"\n{_failures} 项失败");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    private static async Task<JsonNode> Call(object payload)
+    {
+        using var response = await Http.PostAsJsonAsync(_url, payload);
+        return JsonNode.Parse(await response.Content.ReadAsStringAsync()) ?? new JsonObject();
+    }
+
+    private static void Check(string label, bool passed, JsonNode response)
+    {
+        if (!passed) _failures++;
+        Console.WriteLine(passed ? $"PASS {label}" : $"FAIL {label}  {response.ToJsonString()}");
+    }
+
+    private static bool Ok(JsonNode r) => (bool?)r["ok"] == true;
+
+    private static string Text(JsonNode? node) => node?.ToString() ?? "";
+
+    private static bool Any(JsonNode? list, string key, string value) =>
+        list is JsonArray items && items.Any(x => Text(x?[key]) == value);
+}

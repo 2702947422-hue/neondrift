@@ -7,14 +7,19 @@ name: neondrift
 services:
   api:
     build:
-      context: ./api
+      context: .
+      dockerfile: docker/Dockerfile.api
+      target: api
     image: neondrift-api:latest
     container_name: neondrift-api
     restart: unless-stopped
     env_file:
       - ./docker/api.env
+    # 监听地址由容器固定，env 文件里即使写了别的值（如软链 systemd 那份）也不影响
     environment:
       TZ: Asia/Shanghai
+      HOST: 0.0.0.0
+      PORT: "10010"
     ports:
       - "10010:10010"
     networks:
@@ -46,6 +51,23 @@ services:
       options:
         max-size: "20m"
         max-file: "3"
+
+  # 运维工具，平时不启动：docker compose run --rm tools smoke http://api:10010
+  tools:
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+      target: tools
+    image: neondrift-tools:latest
+    # 导出文件要写进挂载目录
+    user: "0:0"
+    env_file:
+      - ./docker/api.env
+    volumes:
+      - ./data:/data
+    networks:
+      - neondrift
 
 networks:
   neondrift:

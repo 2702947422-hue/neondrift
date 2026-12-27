@@ -1,0 +1,10 @@
+.git
+**/bin
+**/obj
+**/*.log
+**/.env
+docker/api.env
+/data
+/publish
+pg-export.json
+tests

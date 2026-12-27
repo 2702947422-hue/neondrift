@@ -1,6 +1,6 @@
 # Docker 统一部署（ECS 上与其它项目共存）
 
-前端容器占宿主机 **10015**，后端容器占宿主机 **10010**，两个容器在独立 bridge 网络 `neondrift` 内，互不占用其它项目的端口。
+前端容器占宿主机 **10015**，后端容器占宿主机 **10010**（编译都在镜像里完成，宿主机不需要装 .NET 或 Node），两个容器在独立 bridge 网络 `neondrift` 内，互不占用其它项目的端口。
 
 ## 1. 目录约定
 
@@ -9,12 +9,12 @@ ECS 上把两个仓库放成同级：
 ```
 /opt/neondrift/
 ├── neondrift/          # 后端仓库（本仓库）
-│   ├── api/            # Node 服务 + Dockerfile
+│   ├── src/            # .NET 9 服务与运维工具源码
+│   ├── docker/         # Dockerfile.api
 │   ├── docker/api.env  # 运行时配置（放真实密码，不进 Git）
 │   └── docker-compose.yml
 └── neondriftweb/       # 前端仓库
-    ├── index.html
-    ├── nd-config.js
+    ├── src/ public/    # 源码与资源，镜像构建时自动打包
     └── deploy/         # Dockerfile.web / nginx.conf / 40-nd-config.sh
 ```
 
@@ -49,7 +49,7 @@ DB_PASSWORD=<强密码>
 DB_NAME=neondrift
 ```
 
-已有 `/etc/neondrift/api.env` 的话可以直接软链，避免两份配置：
+已有 `/etc/neondrift/api.env` 的话可以直接软链，避免两份配置（监听地址和端口由 Compose 固定，不受文件内容影响）：
 
 ```bash
 ln -sf /etc/neondrift/api.env docker/api.env
@@ -60,7 +60,7 @@ ln -sf /etc/neondrift/api.env docker/api.env
 `schema.sql` 会自动 `CREATE DATABASE`，用有权限的账号执行一次即可：
 
 ```bash
-mysql -h <RDS内网地址> -P3306 -u <管理员账号> -p < api/schema.sql
+mysql -h <RDS内网地址> -P3306 -u <管理员账号> -p < database/schema.sql
 ```
 
 确认表已建好：
@@ -85,6 +85,12 @@ curl -sS http://127.0.0.1:10010/healthz        # {"ok":true,"db":true,...}
 curl -sSI http://127.0.0.1:10015/ | head -1    # HTTP/1.1 200 OK
 curl -sS http://127.0.0.1:10015/lbapi/healthz  # 经 nginx 反代也应是 ok:true
 curl -sS http://127.0.0.1:10015/nd-config.js   # window.ND_API_BASE = '/lbapi';
+```
+
+完整的接口冒烟（会写入测试数据，建议上线前执行）：
+
+```bash
+sudo docker compose run --rm tools smoke http://api:10010
 ```
 
 ## 6. 对外暴露
@@ -125,12 +131,12 @@ sudo docker compose up -d
 ## 8. 数据迁移（旧 CloudBase → MySQL）
 
 ```bash
-CB_ENV_ID=realistic-quelea-d5ex4dk9ff7c89e \
-CB_PUBLISHABLE_KEY='<旧密钥>' \
-node scripts/export-pg-json.js > pg-export.json
+# 导出文件落在宿主机的 ./data/，数据库连接沿用 docker/api.env
+sudo docker compose run --rm \
+  -e CB_ENV_ID=realistic-quelea-d5ex4dk9ff7c89e -e CB_PUBLISHABLE_KEY='<旧密钥>' \
+  tools export-pg pg-export.json
 
-DB_HOST=<RDS内网地址> DB_USER=neondrift DB_PASSWORD='<密码>' DB_NAME=neondrift \
-node scripts/import-pg-json.js pg-export.json
+sudo docker compose run --rm tools import-pg pg-export.json
 ```
 
 导入用 `INSERT IGNORE`，可重复执行。空库直接上线也能跑，只是旧排行/好友/房间没有历史数据。
@@ -141,7 +147,7 @@ node scripts/import-pg-json.js pg-export.json
 | 现象 | 排查 |
 | --- | --- |
 | `api` 容器反复重启 | `docker compose logs -f api`，多为 DB 地址/账号错、RDS 白名单没放行 ECS 内网 IP |
-| `healthz` 返回 503 `db:false` | RDS 连通性或账号权限问题，先在容器内 `node -e` 连一次 |
+| `healthz` 返回 503 `db:false` | RDS 连通性或账号权限问题，具体原因在 `docker compose logs api` 里 |
 | 页面能开但排行榜空 | `curl http://127.0.0.1:10015/nd-config.js` 看是否为 `/lbapi`；容器日志里看请求是否 502 |
 | 502 /lbapi | api 容器未就绪或不在同一网络，`docker compose ps` 确认两者都 Up |
 | 模型加载慢 | 模型走 OSS（`dirtrally.wuxianhuanjing.com`），与容器无关；检查 OSS CORS 与带宽 |
