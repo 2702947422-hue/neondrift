@@ -97,6 +97,7 @@ public sealed class RoomService(Database db, LiveRooms live)
                         model = p.Text("model", 8), color = p.Text("color", 16),
                         lap = 1, prog = 0d, tMs = 0L, fin = false,
                     });
+                live.Get(code).Mode = p.Text("mode", 8);
                 UpdateProfile(code, pid, p);
                 return await SnapshotAsync(code, pid, now, state);
             }
@@ -141,7 +142,8 @@ public sealed class RoomService(Database db, LiveRooms live)
                     Full: names.Count >= RoomRules.MaxPlayers,
                     Mine: pid.Length > 0 && group.Any(r => r.Pid == pid),
                     Names: names.Take(5).ToList(),
-                    Ttl: Math.Max(0, RoomRules.ListedTimeoutMs - (now - group.Max(r => r.SeenAt))));
+                    Ttl: Math.Max(0, RoomRules.ListedTimeoutMs - (now - group.Max(r => r.SeenAt))),
+                    Mode: live.Find(room.Id)?.Mode ?? RoomRules.NormalMode);
             })
             .OrderByDescending(r => r.Players)
             .ThenBy(r => r.Code, StringComparer.Ordinal)
@@ -228,13 +230,14 @@ public sealed class RoomService(Database db, LiveRooms live)
         {
             var gaveUp = p.Truthy("out") && (race == 0 || race == room.StartAt);
             live.Get(code).Heartbeat(room, pid, ReadyOf(p), p.Truthy("away"), gaveUp, now);
+            if (p.Has("mode") && SamePid(room.Host, pid)) live.Get(code).RestoreMode(p.Text("mode", 8));
             UpdateProfile(code, pid, p);
         }
         return await SnapshotOrClosedAsync(code, pid, now, state);
     }
 
     /// <summary>
-    /// 交换实时位置，每位玩家每秒约 8 次。只读写内存，数据库压力为零；
+    /// 交换实时位置和道具事件，每位玩家每秒约 8 次。只读写内存，数据库压力为零；
     /// 房间或人不在内存里（刚重启、还没心跳过）就返回空列表，下一次心跳会补上。
     /// </summary>
     public Task<ApiResult> ExchangeLiveAsync(Payload p, long now)
@@ -244,9 +247,15 @@ public sealed class RoomService(Database db, LiveRooms live)
 
         // 采样时刻由客户端换算成服务器时间后带上来，只允许落在最近一小段里
         var at = (long)p.Clamp("at", now - 1_500, now, now);
-        IReadOnlyList<LivePose> others = live.Find(code)?.Exchange(
+        var room = live.Find(code);
+        IReadOnlyList<LivePose> others = room?.Exchange(
             pid, LiveRoom.ReadPose(p["p"]), at, p.Clamp("prog", 0, 9, 0), now) ?? [];
-        return Task.FromResult(ApiResult.Ok(new LiveResponse(true, now, others)));
+        // 道具赛才带 race：核对是哪一局，上一局迟到的事件不会串到这一局
+        var items = p.Has("race")
+            ? room?.ExchangeItems(pid, (long)p.Clamp("race", 0, long.MaxValue / 2, 0), ItemLog.Read(p["ev"]),
+                (long)p.Clamp("since", 0, long.MaxValue / 2, 0), now)
+            : null;
+        return Task.FromResult(ApiResult.Ok(new LiveResponse(true, now, others, items?.Ack, items?.Events)));
     }
 
     public async Task<ApiResult> StartAsync(Payload p, long now)
@@ -279,19 +288,20 @@ public sealed class RoomService(Database db, LiveRooms live)
         return await SnapshotAsync(code, pid, now, state);
     }
 
-    /// <summary>房主改赛道 / 圈数；没带的那项保持不变。</summary>
+    /// <summary>房主改赛道 / 圈数 / 模式；没带的那项保持不变。</summary>
     public async Task<ApiResult> ChangeTrackAsync(Payload p, long now)
     {
         var (pid, code) = (p.PlayerId(), p.RoomCode());
         var state = await QueryAsHostAsync(code, pid, "只有房主可以换赛道");
         if (state.Room!.State != RoomRules.Lobby) return ApiResult.Error(409, "已经开始，不能换赛道");
 
+        if (p.Has("mode")) live.Get(code).Mode = p.Text("mode", 8);
         state = await QueryRoomAsync(
             "UPDATE lb_rooms SET track = COALESCE(@track, track), laps = COALESCE(@laps, laps), updated_at = @now WHERE id = @code;" + SelectRoom,
             new
             {
                 code, now,
-                track = p.Has("track") || !p.Has("laps") ? TrackOf(p) : null,
+                track = p.Has("track") || !(p.Has("laps") || p.Has("mode")) ? TrackOf(p) : null,
                 laps = p.Has("laps") ? p.ClampInt("laps", 1, 5, 3) : (int?)null,
             });
         return await SnapshotAsync(code, pid, now, state);
@@ -390,7 +400,8 @@ public sealed class RoomService(Database db, LiveRooms live)
                 state.Room.Host,
                 state.Room.StartAt,
                 players.Count >= RoomRules.MaxPlayers,
-                status.CloseAt),
+                status.CloseAt,
+                room.Mode),
             // 大厅按进房先后排，比赛中按名次排
             Players = (racing ? players.Order(RaceOrder.Instance) : players.AsEnumerable())
                 .Select((x, i) =>

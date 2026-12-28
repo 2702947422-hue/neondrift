@@ -80,6 +80,63 @@ public class LiveRoomTests
         Assert.Empty(room.Exchange("b", null, 0, 0, Start + 6_000)); // 太久没更新的位置不再下发
     }
 
+    private static List<ItemEvent> Events(string json) => ItemLog.Read(JsonDocument.Parse(json).RootElement);
+
+    [Fact]
+    public void ItemEvents_ReachOthersOnce_EvenWhenResent()
+    {
+        var room = new LiveRoom();
+        room.Sync(Race(), [Row("a", Start), Row("b", Start)], Start);
+
+        var sent = Events("""[{"id":1,"k":"banana","v":[0.5,2]},{"id":2,"k":"missile","to":"b"}]""");
+        var mine = room.ExchangeItems("a", Start, sent, 0, Start + 100)!.Value;
+        Assert.Equal(2, mine.Ack);
+        Assert.Empty(mine.Events);
+        Assert.Equal(2, room.ExchangeItems("a", Start, sent, 0, Start + 200)!.Value.Ack);
+
+        var seen = room.ExchangeItems("b", Start, [], 0, Start + 300)!.Value.Events;
+        Assert.Equal([("a", "banana", ""), ("a", "missile", "b")], seen.Select(e => (e.Pid, e.K, e.To)));
+        Assert.Equal(Start + 100, seen[0].At);
+        Assert.Empty(room.ExchangeItems("b", Start, [], seen[^1].Seq, Start + 400)!.Value.Events);
+    }
+
+    [Fact]
+    public void ItemEvents_BelongToOneRace()
+    {
+        var room = new LiveRoom();
+        room.Sync(Race(), [Row("a", Start), Row("b", Start)], Start);
+        room.ExchangeItems("a", Start, Events("""[{"id":7,"k":"smog"}]"""), 0, Start);
+        Assert.Null(room.ExchangeItems("stranger", Start, [], 0, Start));
+
+        var next = Start + 90_000;
+        room.Sync(Race(next), [Row("a", next), Row("b", next)], next);
+        Assert.Null(room.ExchangeItems("a", Start, Events("""[{"id":8,"k":"smog"}]"""), 0, next)); // 上一局迟到的
+        Assert.Empty(room.ExchangeItems("b", next, [], 0, next)!.Value.Events);
+        Assert.Equal(1, room.ExchangeItems("a", next, Events("""[{"id":1,"k":"smog"}]"""), 0, next)!.Value.Ack); // 编号重新从 1 数
+    }
+
+    [Theory]
+    [InlineData("null", 0)]
+    [InlineData("""[{"id":1,"k":"smog"}]""", 1)]
+    [InlineData("""[{"id":0,"k":"smog"},{"id":1,"k":""},{"id":2},5]""", 0)]
+    [InlineData("""[{"id":1,"k":"smog","v":[1,"2"]},{"id":2,"k":"smog","v":[1e9]},{"id":3,"k":"smog","v":[1,2,3,4,5,6,7]}]""", 0)]
+    public void ReadItemEvents_DropsMalformedEntries(string json, int kept) => Assert.Equal(kept, Events(json).Count);
+
+    [Fact]
+    public void Mode_IsRestoredByHeartbeat_ButNeverOverwritten()
+    {
+        var room = new LiveRoom();
+        Assert.Equal("normal", room.Mode);
+        room.RestoreMode("item");
+        Assert.Equal("item", room.Mode);
+        room.RestoreMode("normal");
+        Assert.Equal("item", room.Mode);
+        room.Mode = "speed";
+        Assert.Equal("speed", room.Mode);
+        room.Mode = "whatever";
+        Assert.Equal("normal", room.Mode);
+    }
+
     [Fact]
     public void AwayPlayer_KeepsSeatLonger()
     {

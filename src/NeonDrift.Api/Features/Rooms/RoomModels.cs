@@ -26,6 +26,13 @@ public static class RoomRules
 
     public const string Lobby = "lobby";
     public const string Race = "race";
+
+    public const string NormalMode = "normal";
+    public const string SpeedMode = "speed";
+    public const string ItemMode = "item";
+
+    /// <summary>不认识的模式一律当普通模式。</summary>
+    public static string ModeOf(string? mode) => mode is SpeedMode or ItemMode ? mode : NormalMode;
 }
 
 internal sealed class RoomRow
@@ -69,7 +76,8 @@ public sealed record RoomInfo(
     string Code, string Track, int Laps, string State, string Host,
     [property: JsonPropertyName("start_at")] long StartAt,
     bool Full,
-    [property: JsonPropertyName("close_at")] long CloseAt);
+    [property: JsonPropertyName("close_at")] long CloseAt,
+    string Mode);
 
 /// <param name="Slot">进房先后，用来排发车位。</param>
 /// <param name="Wait">开赛后才进来，等下一局。</param>
@@ -86,7 +94,12 @@ public sealed record RoomPlayer(
 /// <param name="P">x, y, z, 朝向, x 方向速度, z 方向速度。</param>
 public sealed record LivePose(string Pid, long At, double[] P, double Prog);
 
-public sealed record LiveResponse(bool Ok, long Now, IReadOnlyList<LivePose> Players);
+/// <param name="Ack">道具事件送达到第几条；这次没有交换道具事件时省略。</param>
+/// <param name="Events">别人的道具事件。</param>
+public sealed record LiveResponse(
+    bool Ok, long Now, IReadOnlyList<LivePose> Players,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Ack = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ItemEvent>? Events = null);
 
 /// <summary>房间快照响应；离房 / 关房时部分字段为空并省略。</summary>
 public sealed record RoomResponse
@@ -102,6 +115,6 @@ public sealed record RoomResponse
 
 public sealed record ListedRoom(
     string Code, string Track, int Laps, string Host, int Players, int Cap, bool Full, bool Mine,
-    IReadOnlyList<string> Names, long Ttl);
+    IReadOnlyList<string> Names, long Ttl, string Mode);
 
 public sealed record RoomListResponse(bool Ok, IReadOnlyList<ListedRoom> Rooms, long Now);

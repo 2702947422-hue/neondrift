@@ -98,13 +98,21 @@ internal static class SmokeTest
         Check("B 已准备", Player(r, pidB)?["ready"]?.GetValue<bool>() == true, r);
         r = await Call(new { op = "roomtrack", pid = pidA, code = room, laps = 5 });
         Check("只改圈数时赛道不变", (int?)r["room"]?["laps"] == 5 && Text(r["room"]?["track"]) == "neon", r);
+        r = await Call(new { op = "roomtrack", pid = pidA, code = room, mode = "item" });
+        Check("切到道具赛，赛道和圈数不变", Text(r["room"]?["mode"]) == "item" && (int?)r["room"]?["laps"] == 5 && Text(r["room"]?["track"]) == "neon", r);
         r = await Call(new { op = "roomstart", pid = pidA, code = room });
+        var race = (long?)r["room"]?["start_at"] ?? 0;
         Check("A 开始对战", Text(r["room"]?["state"]) == "race", r);
         r = await Call(new { op = "roompoll", pid = pidB, code = room, lap = 3, prog = 3, t_ms = 9000, fin = true });
         Check("发车前的旧完赛标记不生效", (bool?)Player(r, pidB)?["fin"] == false, r);
         await Call(new { op = "roomlive", pid = pidA, code = room, p = new[] { 1.5, 0, 2, 0.1, 30, 0 }, prog = 0.1 });
         r = await Call(new { op = "roomlive", pid = pidB, code = room });
         Check("B 看到 A 的实时位置", (double?)r["players"]?[0]?["p"]?[0] == 1.5, r);
+
+        r = await Call(new { op = "roomlive", pid = pidA, code = room, race, ev = new[] { new { id = 1, k = "missile", to = pidB, v = new[] { 0.5 } } } });
+        Check("A 的道具事件已送达", (int?)r["ack"] == 1, r);
+        r = await Call(new { op = "roomlive", pid = pidB, code = room, race, since = 0 });
+        Check("B 收到 A 的道具事件", Text(r["events"]?[0]?["k"]) == "missile" && Text(r["events"]?[0]?["to"]) == pidB, r);
 
         await Task.Delay(5_200);   // 等倒计时走完
         await Call(new { op = "roompoll", pid = pidB, code = room, lap = 3, prog = 3, t_ms = 9000, fin = true });

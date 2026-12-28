@@ -5,7 +5,7 @@ using NeonDrift.Api.Http;
 namespace NeonDrift.Api.Features.Rooms;
 
 /// <summary>
-/// 房间里转瞬即逝的状态：是否准备、是否切到后台、人物形象、车的实时位置、本局关门时刻。
+/// 房间里转瞬即逝的状态：比赛模式、是否准备、是否切到后台、人物形象、车的实时位置、道具事件、本局关门时刻。
 /// 只放内存、不落库 —— 位置每秒上报好几次，写数据库既慢又没有保留价值；
 /// 进程重启后，客户端下一次心跳就会把这些状态补回来。
 /// </summary>
@@ -58,7 +58,22 @@ internal sealed class LiveRoom
     private readonly Lock _gate = new();
     private readonly Dictionary<string, LivePlayer> _players = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long> _kicked = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ItemLog _items = new();
+    private string? _mode;
     private long _raceId;
+
+    /// <summary>比赛模式：普通、竞速或道具。</summary>
+    public string Mode
+    {
+        get { lock (_gate) return _mode ?? RoomRules.NormalMode; }
+        set { lock (_gate) _mode = RoomRules.ModeOf(value); }
+    }
+
+    /// <summary>服务重启后内存里没有模式了，用房主心跳带来的补上；已经有的不改。</summary>
+    public void RestoreMode(string mode)
+    {
+        lock (_gate) _mode ??= RoomRules.ModeOf(mode);
+    }
 
     public long TouchedAt { get; private set; }
 
@@ -134,6 +149,13 @@ internal sealed class LiveRoom
         }
     }
 
+    /// <summary>送上自己的道具事件，换回别人在 <paramref name="since"/> 之后的；不是正在跑的这一局就不收。</summary>
+    public ItemExchange? ExchangeItems(string pid, long raceId, IEnumerable<ItemEvent> sent, long since, long now)
+    {
+        lock (_gate)
+            return raceId != 0 && raceId == _raceId && _players.ContainsKey(pid) ? _items.Exchange(pid, sent, since, now) : null;
+    }
+
     /// <summary>
     /// 用数据库里的名单校准内存，并判断本局进展。
     /// 关门时刻以服务器收到第一个冲线为准，所有人看到的倒计时一致。
@@ -184,12 +206,13 @@ internal sealed class LiveRoom
         return pose;
     }
 
-    /// <summary>换了一局（或回到大厅）就清掉上一局的位置和完赛记录。</summary>
+    /// <summary>换了一局（或回到大厅）就清掉上一局的位置、完赛记录和道具事件。</summary>
     private void AlignRace(RoomRow room)
     {
         var raceId = room.State == RoomRules.Race ? room.StartAt : 0;
         if (raceId == _raceId) return;
         _raceId = raceId;
+        _items.Clear();
         foreach (var p in _players.Values)
             (p.FinishedAt, p.GaveUpAt, p.Pose, p.PoseAt, p.Progress) = (0, 0, null, 0, 0);
     }
