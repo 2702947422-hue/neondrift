@@ -5,6 +5,7 @@ using NeonDrift.Api.Configuration;
 using NeonDrift.Api.Data;
 using NeonDrift.Api.Features.Accounts;
 using NeonDrift.Api.Features.Leaderboard;
+using NeonDrift.Api.Features.Players;
 using NeonDrift.Api.Features.Recharge;
 using NeonDrift.Api.Features.Rooms;
 using NeonDrift.Api.Features.Social;
@@ -31,7 +32,7 @@ public sealed class ApiEndpoint
 
     public ApiEndpoint(
         LeaderboardService leaderboard, RoomService rooms, SocialService social, MessageService messages,
-        AccountService accounts, RechargeService recharge, Database db, ApiOptions options, ILogger<ApiEndpoint> logger)
+        PlayerIdentityService identity, AccountService accounts, RechargeService recharge, Database db, ApiOptions options, ILogger<ApiEndpoint> logger)
     {
         (_leaderboard, _accounts, _recharge, _db, _options, _logger) = (leaderboard, accounts, recharge, db, options, logger);
 
@@ -39,24 +40,27 @@ public sealed class ApiEndpoint
         _operations = new Dictionary<string, OperationHandler>
         {
             ["submit"] = leaderboard.SubmitAsync,
-            ["roomlist"] = rooms.ListAsync,
-            ["roomcreate"] = rooms.CreateAsync,
-            ["roomjoin"] = rooms.JoinAsync,
-            ["roompoll"] = rooms.PollAsync,
-            ["roomstart"] = rooms.StartAsync,
-            ["roomrematch"] = rooms.RematchAsync,
-            ["roomtrack"] = rooms.ChangeTrackAsync,
-            ["roomkick"] = rooms.KickAsync,
-            ["roomlive"] = rooms.ExchangeLiveAsync,
-            ["roomleave"] = rooms.LeaveAsync,
-            ["social"] = social.SyncAsync,
-            ["friendadd"] = social.AddFriendAsync,
-            ["frienddel"] = social.RemoveFriendAsync,
-            ["invite"] = social.InviteAsync,
-            ["inviteack"] = social.AcknowledgeInvitesAsync,
-            ["dmsend"] = messages.SendAsync,
-            ["dmpoll"] = messages.PollAsync,
-            ["dmread"] = messages.MarkReadAsync,
+            ["roomlist"] = rooms.ListAsync,      // 公共列表，谁都能看
+            ["roomcreate"] = identity.RequireOrUnbound(rooms.CreateAsync),
+            ["roomjoin"] = identity.RequireOrUnbound(rooms.JoinAsync),
+            ["roompoll"] = identity.RequireOrUnbound(rooms.PollAsync),
+            ["roomstart"] = identity.RequireOrUnbound(rooms.StartAsync),
+            ["roomrematch"] = identity.RequireOrUnbound(rooms.RematchAsync),
+            ["roomtrack"] = identity.RequireOrUnbound(rooms.ChangeTrackAsync),
+            ["roomkick"] = identity.RequireOrUnbound(rooms.KickAsync),
+            ["roomlive"] = identity.RequireOrUnbound(rooms.ExchangeLiveAsync),
+            ["roomleave"] = identity.RequireOrUnbound(rooms.LeaveAsync),
+            ["social"] = identity.RequireOrUnbound(social.SyncAsync),
+            ["friendadd"] = identity.RequireOrUnbound(social.AddFriendAsync),
+            ["frienddel"] = identity.RequireOrUnbound(social.RemoveFriendAsync),
+            ["invite"] = identity.RequireOrUnbound(social.InviteAsync),
+            ["inviteack"] = identity.RequireOrUnbound(social.AcknowledgeInvitesAsync),
+            ["pidclaim"] = identity.ClaimAsync,
+            ["pidbind"] = identity.BindAsync,
+            ["pidmerge"] = identity.MergeFriendsAsync,
+            ["dmsend"] = identity.Require(messages.SendAsync),
+            ["dmpoll"] = identity.Require(messages.PollAsync),
+            ["dmread"] = identity.Require(messages.MarkReadAsync),
         }.ToFrozenDictionary();
     }
 

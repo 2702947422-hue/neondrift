@@ -98,6 +98,7 @@ public sealed class RoomService(Database db, LiveRooms live)
                         lap = 1, prog = 0d, tMs = 0L, fin = false,
                     });
                 live.Get(code).Mode = p.Text("mode", 8);
+                live.Get(code).Enter(pid, PageOf(p));
                 UpdateProfile(code, pid, p);
                 return await SnapshotAsync(code, pid, now, state);
             }
@@ -180,6 +181,7 @@ public sealed class RoomService(Database db, LiveRooms live)
         if (state.Room is { } room)
         {
             live.Get(code).Heartbeat(room, pid, ReadyOf(p), away: false, gaveUp: false, now);
+            live.Get(code).Enter(pid, PageOf(p));
             UpdateProfile(code, pid, p);
         }
         return await SnapshotOrClosedAsync(code, pid, now, state);
@@ -193,7 +195,11 @@ public sealed class RoomService(Database db, LiveRooms live)
     {
         var (pid, code) = (p.PlayerId(), p.RoomCode());
         if (pid.Length == 0 || code.Length == 0) return ApiResult.Error(400, "code/pid required");
-        if (live.Find(code) is { } known && known.IsKicked(pid, now)) return Kicked();
+        if (live.Find(code) is { } known)
+        {
+            if (known.IsKicked(pid, now)) return Kicked();
+            if (known.IsReplaced(pid, PageOf(p))) return ApiResult.Error(403, "你在另一个页面或设备上进了这间房");
+        }
 
         // null = 本次没带这个字段，保留原值
         var name = p.Truthy("name") ? p.PlayerName() : null;
@@ -248,6 +254,7 @@ public sealed class RoomService(Database db, LiveRooms live)
         // 采样时刻由客户端换算成服务器时间后带上来，只允许落在最近一小段里
         var at = (long)p.Clamp("at", now - 1_500, now, now);
         var room = live.Find(code);
+        if (room?.IsReplaced(pid, PageOf(p)) == true) room = null;
         IReadOnlyList<LivePose> others = room?.Exchange(
             pid, LiveRoom.ReadPose(p["p"]), at, p.Clamp("prog", 0, 9, 0), now) ?? [];
         // 道具赛才带 race：核对是哪一局，上一局迟到的事件不会串到这一局
@@ -323,6 +330,8 @@ public sealed class RoomService(Database db, LiveRooms live)
     {
         var (pid, code) = (p.PlayerId(), p.RoomCode());
         if (code.Length == 0 || pid.Length == 0) return ApiResult.Error(400, "code/pid required");
+        // 座位已经归另一个页面了，不能把它也请出去
+        if (live.Find(code)?.IsReplaced(pid, PageOf(p)) == true) return ApiResult.Ok(new RoomResponse { Left = true });
 
         var state = await QueryRoomAsync(
             "DELETE FROM lb_room_players WHERE room = @code AND pid = @pid;" + SelectRoom, new { code, pid });
@@ -453,6 +462,9 @@ public sealed class RoomService(Database db, LiveRooms live)
 
     // null = 旧版客户端没有准备状态，按已准备处理
     private static bool? ReadyOf(Payload p) => p.Has("ready") ? p.Truthy("ready") : null;
+
+    /// <summary>页面编号，每次打开网页随机生成。</summary>
+    private static string PageOf(Payload p) => p.Text("page", 24);
 
     private static string NameOf(string name) => name.Length > 0 ? name : Defaults.PlayerName;
 

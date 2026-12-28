@@ -68,6 +68,7 @@ mysql -h <RDS内网地址> -P3306 -u <管理员账号> -p < database/schema.sql
 ```bash
 mysql -h <RDS内网地址> -P3306 -u <管理员账号> -p < database/recharge.sql   # 点券充值，3 张表
 mysql -h <RDS内网地址> -P3306 -u <管理员账号> -p < database/dm.sql         # 好友私信，1 张表
+mysql -h <RDS内网地址> -P3306 -u <管理员账号> -p < database/player_keys.sql   # 车手编号凭证，1 张表
 ```
 
 确认表已建好：
@@ -135,6 +136,9 @@ sudo docker compose up -d
 
 房间对战改版不需要改表，但前后端要一起更新：只更新一边时，准备状态和对手实时位置不会生效。
 竞速赛和道具赛同样不改表，**先更新后端再更新前端**：后端没更新时，房间里选不了这两种模式，一律按普通模式跑；单人不受影响。
+
+车手身份校验：按 **`player_keys.sql` → 后端 → 前端** 的顺序更新。漏了第一步，私信、好友和房间都会报 502。
+后端更新后，还开着旧页面的玩家收发不了私信，刷新页面即可；好友和房间默认先放行，等大家都更新后在 `api.env` 里设 `IDENTITY_ALLOW_UNBOUND=0` 关掉（见 README「车手身份」）。
 
 只改前端时也可以只重建 web：`sudo docker compose up -d --build web`。
 

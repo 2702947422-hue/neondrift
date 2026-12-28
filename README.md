@@ -7,9 +7,10 @@
 | `src/NeonDrift.Api/` | 接口服务：ASP.NET Core + MySqlConnector + Dapper |
 | `src/NeonDrift.Tools/` | 运维工具：旧库导出、导入 MySQL、上线冒烟 |
 | `tests/NeonDrift.Api.Tests/` | 单元测试 |
-| `database/schema.sql` | 12 张表（排行榜、房间、玩家、好友、邀请、私信、账号、登录令牌、点券钱包、充值订单、点券流水） |
+| `database/schema.sql` | 13 张表（排行榜、房间、玩家、好友、邀请、私信、账号、登录令牌、车手编号凭证、点券钱包、充值订单、点券流水） |
 | `database/recharge.sql` | 已有数据库升级用：只补充值相关的 3 张表，可重复执行 |
 | `database/dm.sql` | 已有数据库升级用：只补好友私信 1 张表，可重复执行 |
+| `database/player_keys.sql` | 已有数据库升级用：只补车手编号凭证 1 张表，可重复执行 |
 | `api.env.example` | systemd 部署用的环境变量模板 |
 | `neondrift-api.service` | systemd 常驻配置 |
 | `nginx/neondrift.conf` | 静态前端 + `/lbapi` 反向代理 |
@@ -30,10 +31,37 @@ dotnet run --project src/NeonDrift.Tools -- smoke http://127.0.0.1:8787   # 会�
 
 - `Http/`：单一入口 `/lbapi`（按 `op` 分发）、统一的请求解析和返回格式。
   `JsCoercion` 复刻了原 Node 版对数字、字符串的宽松转换，保证旧客户端发来的各种写法结果一致。
-- `Features/`：排行榜、房间、社交、账号、点券充值五块业务，各自独立。
+- `Features/`：排行榜、房间、社交、账号、车手身份、点券充值六块业务，各自独立。
   - 房间的准备、切后台、换车中、人物与称号、放弃、实时位置、踢人名单、比赛模式（普通 / 竞速赛 / 道具赛）和本局的道具事件只放在内存里（`Rooms/LiveRooms.cs`、`Rooms/ItemEvents.cs`），不加表也不写库；
     服务重启后由客户端的下一次心跳补齐。所以**后端只能跑一个实例**，多开会互相看不到这些状态。
 - `Data/`：数据库访问；过期房间和邀请由后台任务每分钟清理一次，不占用请求时间。
+
+### 车手身份
+
+车手编号（`pid`）会随好友列表和房间名单发给别的玩家，不能证明身份。私信、好友、邀请和房间接口都要另带凭证，不带或带错返回 401：
+
+| 谁 | 凭证 | 怎么来 |
+| --- | --- | --- |
+| 游客 | `key`：本机随机生成的 64 位十六进制 | `pidclaim` 绑定，先到先得；库里只存 SHA-256 |
+| 登录账号 | `token`：登录令牌 | `pidbind` 领取账号的 pid；账号还没有时，当前设备的游客 pid 归它 |
+
+- pid 归了账号后，原来的游客密钥作废。退出登录、重置密码会让令牌失效，对应设备马上就读不到私信。
+- `pidmerge` 把本机游客的好友复制进账号，由玩家在账号页手动触发。
+- 新接口要校验身份时，在 `ApiEndpoint` 登记处套一层：
+  - `identity.Require(...)`：每次都查库，必须带凭证。私信用它。
+  - `identity.RequireOrUnbound(...)`：通过后在内存里记一分钟，心跳和实时位置不会次次查库；退出登录、重置密码会立即清掉。好友、邀请和房间用它。
+- **旧页面过渡**：用 `RequireOrUnbound` 的接口，`pid` 从没绑定过时不带凭证也放行，还没刷新的旧页面照常能玩；打开过一次新版就必须带凭证。
+  没绑定的 pid 仍可能被人冒用，玩家都更新后，在 `api.env` 里设 `IDENTITY_ALLOW_UNBOUND=0` 关掉放行。
+- `roomlist` 是公共列表，不校验。
+- 同一账号在两台设备上进同一间房时，后进的那台有效，先进的会收到 403 并退出房间。
+
+**已知风险**：启用前就存在的 pid 早已被别人看到过，服务器分不清谁是原主，谁先绑定就归谁。玩家的 pid 被抢先绑定，或密钥丢失时，私信、好友和线上房间都用不了，私信页会提示“编号已经绑定了别的设备”。
+核实是本人后，删掉那条绑定，让玩家立刻刷新页面重新绑定（占用的人最多还能用一分钟好友和房间；`user_id` 不为空说明已归某个账号，先查清楚再删）：
+
+```sql
+SELECT k.*, p.name, p.code FROM lb_player_keys k LEFT JOIN lb_players p ON p.pid = k.pid WHERE p.code = '<好友码>' OR p.name = '<车手名>';
+DELETE FROM lb_player_keys WHERE pid = '<pid>';
+```
 
 ### 从 Node 版升级
 
@@ -66,7 +94,10 @@ mysql -h <RDS内网地址> -u <管理员> -p < database/schema.sql
 ```bash
 mysql -h <RDS内网地址> -u <管理员> -p < database/recharge.sql   # 点券充值，3 张表
 mysql -h <RDS内网地址> -u <管理员> -p < database/dm.sql         # 好友私信，1 张表
+mysql -h <RDS内网地址> -u <管理员> -p < database/player_keys.sql   # 车手编号凭证，1 张表
 ```
+
+没执行 `player_keys.sql` 时，私信、好友和房间接口都会返回 502，**务必先执行再更新后端**；单人游戏、排行榜和账号不受影响。
 
 **演示支付**：目前没有接入微信 / 支付宝，充值走“演示支付”，不花钱直接到账，默认开启。
 点券能买到东西之前，务必在 `api.env` 里设 `PAY_MOCK_ENABLED=0` 关掉它；关掉后前端会显示“充值暂未开放”。

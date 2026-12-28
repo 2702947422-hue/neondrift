@@ -5,7 +5,7 @@ using NeonDrift.Api.Http;
 
 namespace NeonDrift.Api.Features.Social;
 
-/// <summary>好友私信：发送、按消息编号增量拉取、标记已读。</summary>
+/// <summary>好友私信：发送、按消息编号增量拉取、标记已读。只管收发，pid 是不是本人由入口统一校验。</summary>
 public sealed class MessageService(Database db)
 {
     public const int MaxLength = 200;

@@ -16,6 +16,9 @@ public sealed partial class AccountService(Database db, SecretHasher hasher)
     private const int MaxSaveChars = 280_000;
     internal const string SessionExpired = "登录已过期，请重新登录";
 
+    /// <summary>有登录令牌被主动作废（退出登录、重置密码），缓存着校验结果的地方要重新查。</summary>
+    internal event Action? SessionsRevoked;
+
     private static readonly JsonSerializerOptions CompactJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     [GeneratedRegex(@"^[\u4e00-\u9fa5A-Za-z0-9_]{3,16}\z")]
@@ -125,7 +128,7 @@ public sealed partial class AccountService(Database db, SecretHasher hasher)
     private async Task<ApiResult> LogoutAsync(Payload p)
     {
         var token = Token(p);
-        if (token.Length > 0) await DeleteTokenAsync(HashToken(token));
+        if (token.Length > 0 && await DeleteTokenAsync(HashToken(token)) > 0) SessionsRevoked?.Invoke();
         return ApiResult.Ok(new AccountResponse());
     }
 
@@ -149,6 +152,7 @@ public sealed partial class AccountService(Database db, SecretHasher hasher)
         await db.ExecuteAsync(
             "UPDATE lb_users SET pass_hash = @hash, updated_at = @now WHERE id = @id; DELETE FROM lb_user_tokens WHERE user_id = @id",
             new { hash = await hasher.HashAsync(password), now, id = user.Id });
+        SessionsRevoked?.Invoke();
         return ApiResult.Ok(new AccountResponse());
     }
 
@@ -199,12 +203,12 @@ public sealed partial class AccountService(Database db, SecretHasher hasher)
         return token;
     }
 
-    private Task DeleteTokenAsync(string hash) =>
+    private Task<int> DeleteTokenAsync(string hash) =>
         db.ExecuteAsync("DELETE FROM lb_user_tokens WHERE token_hash = @hash", new { hash });
 
-    private static string HashToken(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+    internal static string HashToken(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
-    private static string Token(Payload p) => p.Text("token", 80);
+    internal static string Token(Payload p) => p.Text("token", 80);
 
     private static string Username(Payload p) => JsCoercion.Trim(p.Text("username", 24));
 

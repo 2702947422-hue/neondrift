@@ -1,10 +1,11 @@
+using NeonDrift.Api.Features.Players;
 using NeonDrift.Api.Features.Rooms;
 using NeonDrift.Api.Features.Social;
 
 namespace NeonDrift.Api.Data;
 
 /// <summary>定时清理过期房间和邀请。旧版在请求里按概率顺手删，会随机拖慢某次请求。</summary>
-public sealed class ExpiredDataCleaner(Database db, LiveRooms live, ILogger<ExpiredDataCleaner> logger) : BackgroundService
+public sealed class ExpiredDataCleaner(Database db, LiveRooms live, PlayerIdentityService identity, ILogger<ExpiredDataCleaner> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
 
@@ -16,6 +17,7 @@ public sealed class ExpiredDataCleaner(Database db, LiveRooms live, ILogger<Expi
             try
             {
                 var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                identity.RemoveExpired(now);
                 // 房间内玩家由外键级联删除
                 await db.ExecuteAsync(
                     """

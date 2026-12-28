@@ -1,14 +1,18 @@
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace NeonDrift.Tools;
 
-/// <summary>对运行中的接口走一遍核心链路：榜单、账号、点券、好友、私信、房间、邀请。</summary>
+/// <summary>对运行中的接口走一遍核心链路：榜单、账号、点券、好友、私信、车手身份、房间、邀请。</summary>
 internal static class SmokeTest
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
     private static string _url = "";
     private static int _failures;
+    /// <summary>已绑定的 pid 的凭证，发请求时自动带上。</summary>
+    private static readonly Dictionary<string, (string Name, string Value)> Credentials = [];
 
     public static async Task<int> RunAsync(string baseUrl)
     {
@@ -17,6 +21,7 @@ internal static class SmokeTest
         var stamp = (now % 100_000).ToString("D5");
         var (userA, userB) = ("车手A" + stamp, "车手B" + stamp);
         var (pidA, pidB) = ("pid-a-" + now, "pid-b-" + now);
+        var (keyA, keyB, keyC, keyD) = (NewKey(), NewKey(), NewKey(), NewKey());
 
         var r = await Call(new { op = "list", track = "neon" });
         Check("读取榜单", r["scores"] is JsonArray, r);
@@ -53,6 +58,25 @@ internal static class SmokeTest
             Check("重复支付不重复到账", (bool?)r["idempotent"] == true && (long?)r["cp"] == 600, r);
         }
 
+        // 旧页面：pid 从没绑定过，也不带凭证
+        var pidOld = "pid-old-" + now;
+        r = await CallRaw(new { op = "social", pid = pidOld, name = "旧" });
+        Check(Denied(r) ? "未绑定的 pid 已关闭放行（IDENTITY_ALLOW_UNBOUND=0）" : "未绑定的 pid 不带凭证先放行", Ok(r) || Denied(r), r);
+        r = await CallRaw(new { op = "social", pid = pidOld, key = NewKey(), name = "旧" });
+        Check("没绑定的密钥不算凭证", Denied(r), r);
+        r = await CallRaw(new { op = "dmpoll", pid = pidOld, after = 0 });
+        Check("没绑定过的 pid 读不到私信（失败多半是没执行 player_keys.sql）", Denied(r), r);
+
+        r = await Call(new { op = "pidclaim", pid = pidA, key = keyA });
+        Check("A 绑定密钥", Ok(r), r);
+        r = await Call(new { op = "pidclaim", pid = pidA, key = keyA });
+        Check("同一把密钥重复绑定也算成功", Ok(r), r);
+        r = await Call(new { op = "pidclaim", pid = pidA.ToUpperInvariant(), key = keyB });
+        Check("别的密钥抢不走 A 的 pid", !Ok(r) && Text(r["error"]).Contains("已经绑定"), r);
+        await Call(new { op = "pidclaim", pid = pidB, key = keyB });
+        Credentials[pidA] = ("key", keyA);
+        Credentials[pidB] = ("key", keyB);
+
         r = await Call(new { op = "social", pid = pidA, name = "A" });
         Check("A 分配好友码", Ok(r) && Text(r["code"]).Length == 6, r);
         r = await Call(new { op = "social", pid = pidB, name = "B" });
@@ -63,18 +87,71 @@ internal static class SmokeTest
         Check("B 的好友列表出现 A（双向）", Any(r["friends"], "pid", pidA), r);
 
         var cid = "cid-" + now;
-        r = await Call(new { op = "dmsend", pid = pidA, to = pidB, name = "A", text = "晚上跑山？", cid });
+        foreach (var op in new[]
+        {
+            "dmsend", "dmpoll", "dmread", "social", "friendadd", "frienddel", "invite", "inviteack", "roomcreate", "roomjoin",
+            "roompoll", "roomlive", "roomstart", "roomrematch", "roomtrack", "roomkick", "roomleave",
+        })
+        {
+            r = await CallRaw(new { op, pid = pidA, to = pidB, peer = pidB, target = pidB, code = "ABCDE", text = "冒充" });
+            Check($"{op} 不带凭证被拒绝", Denied(r), r);
+            r = await CallRaw(new { op, pid = pidA, key = keyB, token, to = pidB, peer = pidB, target = pidB, code = "ABCDE", text = "冒充" });
+            Check($"{op} 带别人的凭证被拒绝", Denied(r), r);
+        }
+
+        r = await Call(new { op = "dmsend", pid = pidA, key = keyA, to = pidB, name = "A", text = "晚上跑山？", cid });
         Check("A 给 B 发私信（失败多半是没执行 dm.sql）", Ok(r), r);
-        r = await Call(new { op = "dmsend", pid = pidA, to = pidB, name = "A", text = "晚上跑山？", cid });
+        r = await Call(new { op = "dmsend", pid = pidA, key = keyA, to = pidB, name = "A", text = "晚上跑山？", cid });
         Check("重发同一条也算成功", Ok(r), r);
-        r = await Call(new { op = "dmpoll", pid = pidB, after = 0 });
+        r = await Call(new { op = "dmpoll", pid = pidB, key = keyB, after = 0 });
         Check("B 只收到一条，未读 1", r["msgs"]?.AsArray().Count == 1 && Text(r["msgs"]?[0]?["m"]) == "晚上跑山？" && (int?)r["unread"]?[pidA] == 1, r);
         var lastId = (long?)r["maxId"] ?? 0;
-        await Call(new { op = "dmread", pid = pidB, peer = pidA });
-        r = await Call(new { op = "dmpoll", pid = pidB, after = lastId });
+        await Call(new { op = "dmread", pid = pidB, key = keyB, peer = pidA });
+        r = await Call(new { op = "dmpoll", pid = pidB, key = keyB, after = lastId });
         Check("已读后没有新消息和未读", r["msgs"]?.AsArray().Count == 0 && r["unread"]?.AsObject().Count == 0, r);
-        r = await Call(new { op = "dmsend", pid = pidA, to = "pid-c-" + now, name = "A", text = "你好" });
+        r = await Call(new { op = "dmsend", pid = pidA, key = keyA, to = "pid-c-" + now, name = "A", text = "你好" });
         Check("不是好友不能发私信", Text(r["error"]).Contains("好友"), r);
+
+        r = await Call(new { op = "pidbind", pid = pidA, key = keyA, token });
+        Check("A 登录后，游客 pid 归账号", Ok(r) && Text(r["pid"]) == pidA && (int?)r["friends"] == 0, r);
+        foreach (var op in new[] { "dmpoll", "social" })
+        {
+            r = await CallRaw(new { op, pid = pidA, key = keyA, after = 0 });
+            Check($"归账号后，原来的游客密钥作废（{op}）", Denied(r), r);
+        }
+        Credentials[pidA] = ("token", token);
+        r = await Call(new { op = "dmpoll", pid = pidA, token, after = 0 });
+        Check("凭登录令牌读到自己的私信", r["msgs"]?.AsArray().Count == 1, r);
+
+        // A 换一台设备：那边的游客 C 已经有一位好友 D
+        var (pidC, pidD) = ("pid-guest-c-" + now, "pid-guest-d-" + now);
+        await Call(new { op = "pidclaim", pid = pidC, key = keyC });
+        await Call(new { op = "pidclaim", pid = pidD, key = keyD });
+        Credentials[pidC] = ("key", keyC);
+        Credentials[pidD] = ("key", keyD);
+        await Call(new { op = "social", pid = pidC, name = "C" });
+        r = await Call(new { op = "social", pid = pidD, name = "D" });
+        await Call(new { op = "friendadd", pid = pidC, target = Text(r["code"]) });
+        r = await Call(new { op = "authlogin", username = userA, password = "newpass123" });
+        var token2 = Text(r["token"]);
+        r = await Call(new { op = "pidbind", pid = pidC, key = keyC, token = token2 });
+        Check("A 在新设备登录，沿用原来的 pid", Text(r["pid"]) == pidA && (int?)r["friends"] == 1, r);
+        r = await Call(new { op = "pidmerge", pid = pidC, key = keyC, token = token2, name = "A" });
+        Check("把新设备上的好友并进账号", Ok(r), r);
+        r = await Call(new { op = "social", pid = pidA, name = "A" });
+        Check("A 同时有 B 和 D 两位好友", Any(r["friends"], "pid", pidB) && Any(r["friends"], "pid", pidD), r);
+        r = await Call(new { op = "social", pid = pidD, name = "D" });
+        Check("D 的好友里也有 A，游客 C 还在", Any(r["friends"], "pid", pidA) && Any(r["friends"], "pid", pidC), r);
+        r = await CallRaw(new { op = "social", pid = pidA, token = token2, name = "A" });
+        Check("新设备凭登录令牌看到好友", Ok(r), r);
+        await Call(new { op = "authlogout", token = token2 });
+        foreach (var op in new[] { "dmpoll", "social" })
+        {
+            r = await CallRaw(new { op, pid = pidA, token = token2, after = 0 });
+            Check($"新设备退出登录后立刻失效（{op}）", Denied(r), r);
+        }
+        r = await Call(new { op = "dmpoll", pid = pidA, token, after = 0 });
+        Check("原来那台设备不受影响", r["msgs"]?.AsArray().Count == 1, r);
 
         r = await Call(new { op = "roomcreate", pid = pidA, name = "A", track = "neon", laps = 3 });
         var room = Text(r["room"]?["code"]);
@@ -101,6 +178,17 @@ internal static class SmokeTest
 
         r = await Call(new { op = "roompoll", pid = pidB, code = room, ready = false, look = "f-race", title = "新手车手", busy = true });
         Check("房间里能看到 B 的人物和状态", Text(Player(r, pidB)?["look"]) == "f-race" && (bool?)Player(r, pidB)?["busy"] == true, r);
+        await Call(new { op = "roomjoin", pid = pidB, name = "B", code = room, page = "p1" });
+        await Call(new { op = "roomjoin", pid = pidB, name = "B", code = room, page = "p2" });
+        r = await Call(new { op = "roompoll", pid = pidB, code = room, page = "p1" });
+        Check("同一车手在另一页进房后，旧的那页退出", Text(r["error"]).Contains("另一个页面"), r);
+        await Call(new { op = "roomleave", pid = pidB, code = room, page = "p1" });
+        r = await Call(new { op = "roompoll", pid = pidB, code = room, page = "p2", ready = false });
+        Check("旧的那页离开不影响新的那页", Ok(r) && Player(r, pidB) is not null, r);
+        await Call(new { op = "social", pid = pidB, name = "B", room });
+        await Call(new { op = "social", pid = pidB, name = "B", room = "" });
+        r = await Call(new { op = "social", pid = pidA, name = "A" });
+        Check("另一台设备停在菜单，不会冲掉 B 的房间", Text(r["friends"]?.AsArray().FirstOrDefault(f => Text(f!["pid"]) == pidB)?["room"]) == room, r);
         r = await Call(new { op = "roomstart", pid = pidA, code = room });
         Check("有人没准备时不能开始", Text(r["error"]).Contains("没准备"), r);
         await Call(new { op = "frienddel", pid = pidA, target = pidB });
@@ -147,7 +235,15 @@ internal static class SmokeTest
     private static JsonNode? Player(JsonNode r, string pid) =>
         (r["players"] as JsonArray)?.FirstOrDefault(p => Text(p!["pid"]) == pid);
 
-    private static async Task<JsonNode> Call(object payload)
+    private static Task<JsonNode> Call(object payload)
+    {
+        var request = JsonSerializer.SerializeToNode(payload)!.AsObject();
+        if (!request.ContainsKey("key") && !request.ContainsKey("token")
+            && Credentials.TryGetValue(Text(request["pid"]), out var credential)) request[credential.Name] = credential.Value;
+        return CallRaw(request);
+    }
+
+    private static async Task<JsonNode> CallRaw(object payload)
     {
         using var response = await Http.PostAsJsonAsync(_url, payload);
         return JsonNode.Parse(await response.Content.ReadAsStringAsync()) ?? new JsonObject();
@@ -160,6 +256,11 @@ internal static class SmokeTest
     }
 
     private static bool Ok(JsonNode r) => (bool?)r["ok"] == true;
+
+    /// <summary>因为身份不对被拒绝，而不是别的错误。</summary>
+    private static bool Denied(JsonNode r) => Text(r["error"]).Contains("身份");
+
+    private static string NewKey() => RandomNumberGenerator.GetHexString(64, lowercase: true);
 
     private static string Text(JsonNode? node) => node?.ToString() ?? "";
 

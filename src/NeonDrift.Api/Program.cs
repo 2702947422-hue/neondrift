@@ -4,6 +4,7 @@ using NeonDrift.Api.Configuration;
 using NeonDrift.Api.Data;
 using NeonDrift.Api.Features.Accounts;
 using NeonDrift.Api.Features.Leaderboard;
+using NeonDrift.Api.Features.Players;
 using NeonDrift.Api.Features.Recharge;
 using NeonDrift.Api.Features.Rooms;
 using NeonDrift.Api.Features.Social;
@@ -33,6 +34,7 @@ builder.Services
     .AddSingleton<SocialService>()
     .AddSingleton<MessageService>()
     .AddSingleton<AccountService>()
+    .AddSingleton<PlayerIdentityService>()
     .AddSingleton<RechargeService>()
     .AddSingleton<ApiEndpoint>()
     .AddHostedService<ExpiredDataCleaner>();

@@ -33,6 +33,8 @@ internal sealed class LivePlayer
     /// <summary>null = 旧版客户端，不会上报准备状态。</summary>
     public bool? Ready { get; set; }
     public bool Away { get; set; }
+    /// <summary>正在用这个身份的页面；同一账号可能同时开在两台设备上。旧版客户端为空。</summary>
+    public string Page { get; set; } = "";
     /// <summary>正在车库换车。</summary>
     public bool Busy { get; set; }
     /// <summary>人物形象代号（性别-套装，如 f-race），由客户端解释；旧版客户端为空。</summary>
@@ -100,6 +102,23 @@ internal sealed class LiveRoom
             player.Look = look ?? player.Look;
             player.Title = title ?? player.Title;
             player.Busy = busy;
+        }
+    }
+
+    /// <summary>进房：同一个车手开了两个页面时，以最后进来的为准。</summary>
+    public void Enter(string pid, string page)
+    {
+        lock (_gate) PlayerOf(pid).Page = page;
+    }
+
+    /// <summary>这个车手已经在别的页面进了房，这一页该退出了；服务重启后先来的那页算数。</summary>
+    public bool IsReplaced(string pid, string page)
+    {
+        lock (_gate)
+        {
+            if (page.Length == 0 || !_players.TryGetValue(pid, out var me)) return false;
+            if (me.Page.Length == 0) me.Page = page;
+            return me.Page != page;
         }
     }
 

@@ -23,8 +23,15 @@ public sealed class SocialService(Database db)
          WHERE f.owner = @pid ORDER BY f.friend;
         """;
 
+    // 同一账号两台设备在线：停在菜单的那台不带房号，不能把另一台正在用的房间冲掉
     private const string UpdatePresence =
-        "UPDATE lb_players SET name = @name, room = @room, seen_at = @now WHERE pid = @pid;";
+        """
+        UPDATE lb_players
+           SET name = @name, seen_at = @now,
+               room = IF(@room = '' AND EXISTS (SELECT 1 FROM lb_room_players r
+                                                 WHERE r.room = lb_players.room AND r.pid = @pid AND r.seen_at > @now - 25000), room, @room)
+         WHERE pid = @pid;
+        """;
 
     /// <summary>一次拿全“我的好友码 + 好友列表 + 未读邀请”，同时刷新在线心跳。</summary>
     public async Task<ApiResult> SyncAsync(Payload p, long now)

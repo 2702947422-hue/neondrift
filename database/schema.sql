@@ -142,6 +142,19 @@ CREATE TABLE IF NOT EXISTS `lb_user_tokens` (
     FOREIGN KEY (`user_id`) REFERENCES `lb_users` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 车手编号的凭证（与 player_keys.sql 相同，改动时两处一起改）
+CREATE TABLE IF NOT EXISTS `lb_player_keys` (
+  `pid` VARCHAR(64) NOT NULL,
+  `key_hash` CHAR(64) DEFAULT NULL COMMENT '游客密钥的 SHA-256；归了账号后为 NULL，只认登录令牌',
+  `user_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '对应 lb_users.id，一个账号只有一个 pid',
+  `created_at` BIGINT NOT NULL DEFAULT 0 COMMENT '毫秒时间戳',
+  PRIMARY KEY (`pid`),
+  UNIQUE KEY `uq_key_user` (`user_id`),
+  CONSTRAINT `fk_keys_user`
+    FOREIGN KEY (`user_id`) REFERENCES `lb_users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  COMMENT='车手编号的凭证';
+
 -- 点券充值（与 recharge.sql 相同，改动时两处一起改）
 -- 钱包：每个账号一行
 CREATE TABLE IF NOT EXISTS `nd_wallet` (
