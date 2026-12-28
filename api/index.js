@@ -30,6 +30,7 @@ const PLR_URL = 'lb_room_players';
 const PLY_URL = 'lb_players';
 const FRD_URL = 'lb_friends';
 const INV_URL = 'lb_invites';
+const DM_URL = 'lb_dms';
 
 const MAX_PLAYERS = 5;
 const SEASON_MS = 3 * 86400e3; // 排行榜每 3 天一期（跨期自动清空重排）
@@ -92,10 +93,12 @@ const COLUMNS = {
   lb_players: ['pid', 'name', 'code', 'room', 'seen_at'],
   lb_friends: ['owner', 'friend', 'friend_name', 'ts'],
   lb_invites: ['id', 'to_pid', 'from_pid', 'from_name', 'code', 'track', 'ts', 'seen'],
+  lb_dms: ['id', 'from_pid', 'to_pid', 'from_name', 'text', 'cid', 'ts', 'read'],
 };
 const BOOL_COLUMNS = {
   lb_room_players: new Set(['fin']),
   lb_invites: new Set(['seen']),
+  lb_dms: new Set(['read']),
 };
 const UPSERT_SKIP = {
   lb_room_players: new Set(['id', 'room', 'pid']),
@@ -109,6 +112,7 @@ const SORTABLE = {
   lb_players: new Set(['pid', 'name', 'code', 'room', 'seen_at']),
   lb_friends: new Set(['owner', 'friend', 'friend_name', 'ts']),
   lb_invites: new Set(['id', 'ts', 'to_pid', 'from_pid', 'code']),
+  lb_dms: new Set(['id', 'ts', 'from_pid', 'to_pid', 'read']),
 };
 
 function qcol(table, col) {
@@ -280,6 +284,7 @@ const pgPlayers = (path, init) => pg(PLR_URL, path, init);
 const pgPly = (path, init) => pg(PLY_URL, path, init);
 const pgFrd = (path, init) => pg(FRD_URL, path, init);
 const pgInv = (path, init) => pg(INV_URL, path, init);
+const pgDm = (path, init) => pg(DM_URL, path, init);
 
 function seasonOf(now) {
   return Math.floor(now / SEASON_MS);
@@ -896,6 +901,95 @@ async function opInviteAck(p, now) {
 }
 
 /* =========================================================
+   好友私信：仅双向好友可发；cid 由前端生成用于发送幂等/去重。
+   消息按自增 id 增量拉取，read 标记已读。
+   ========================================================= */
+const DM_TEXT_MAX = 200;
+
+async function opDmSend(p, now) {
+  const pid = pick(p.pid || '', 40);
+  const to = safePids(p.to, 1)[0] || '';
+  const name = pick(p.name || '', 16).trim() || '车手';
+  const text = pick(p.text || '', DM_TEXT_MAX).trim();
+  const cid = pick(p.cid || '', 48);
+  if (!pid) return reply(400, { error: 'pid required' });
+  if (!to) return reply(400, { error: 'to required' });
+  if (to === pid) return reply(400, { error: '不能给自己发私信' });
+  if (!text) return reply(400, { error: '消息不能为空' });
+
+  // 反骚扰：必须已经是好友（好友关系双向写）
+  const friends = await readFriends(pid);
+  if (!friends.some((f) => f.pid === to)) {
+    return reply(403, { error: '还不是好友，先加好友再私聊' });
+  }
+
+  const row = {
+    from_pid: pid, to_pid: to, from_name: name,
+    text, cid: cid || null, ts: now, read: false,
+  };
+  const ins = await pgDm('', {
+    method: 'POST',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify(row),
+  });
+  // cid 唯一键冲突 = 客户端重试，按成功幂等返回，避免重复消息
+  if (ins.status >= 300 && ins.status !== 409) {
+    return reply(502, { error: 'db write failed', status: ins.status });
+  }
+  return reply(200, { ok: true, cid: cid || '', ts: now });
+}
+
+async function opDmPoll(p) {
+  const pid = pick(p.pid || '', 40);
+  if (!pid) return reply(400, { error: 'pid required' });
+  let after = parseInt(p.after, 10);
+  if (!isFinite(after) || after < 0) after = 0;
+
+  // pg 兼容层不支持 or=，这里直接走参数化 SQL：我发出的 + 发给我的
+  const [rows] = await pool.query(
+    'SELECT id,from_pid,to_pid,from_name,text,cid,ts,`read` FROM `lb_dms`' +
+    ' WHERE (to_pid = ? OR from_pid = ?) AND id > ? ORDER BY id ASC LIMIT 200',
+    [pid, pid, after]
+  );
+  const msgs = (rows || []).map((x) => ({
+    id: Number(x.id),
+    cid: x.cid || '',
+    from: x.from_pid,
+    to: x.to_pid,
+    n: x.from_name || '好友',
+    m: x.text,
+    ts: Number(x.ts) || 0,
+    read: !!x.read,
+  }));
+  const maxId = msgs.reduce((mx, x) => Math.max(mx, x.id), after);
+
+  const [unreadRows] = await pool.query(
+    'SELECT from_pid AS pid, COUNT(*) AS n FROM `lb_dms`' +
+    ' WHERE to_pid = ? AND `read` = 0 GROUP BY from_pid',
+    [pid]
+  );
+  const unread = {};
+  (unreadRows || []).forEach((u) => { unread[u.pid] = Number(u.n) || 0; });
+
+  return reply(200, { ok: true, msgs, maxId, unread, now: Date.now() });
+}
+
+async function opDmRead(p) {
+  const pid = pick(p.pid || '', 40);
+  const peer = pick(p.peer || '', 40);
+  if (!pid || !peer) return reply(400, { error: 'pid/peer required' });
+  await pgDm(
+    `?to_pid=eq.${encodeURIComponent(pid)}&from_pid=eq.${encodeURIComponent(peer)}&read=eq.false`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ read: true }),
+    }
+  );
+  return reply(200, { ok: true });
+}
+
+/* =========================================================
    玩家账号：注册 / 登录 / 云存档（MySQL 原生实现）
    密码和密保答案均使用 scrypt + 独立盐；登录令牌只存 SHA-256 哈希。
    ========================================================= */
@@ -1334,6 +1428,10 @@ exports.main = async (event) => {
     if (op === 'frienddel' || op === 'friend_del') return await opFriendDel(p, now);
     if (op === 'invite') return await opInvite(p, now);
     if (op === 'inviteack' || op === 'invite_ack') return await opInviteAck(p, now);
+
+    if (op === 'dmsend' || op === 'dm_send') return await opDmSend(p, now);
+    if (op === 'dmpoll' || op === 'dm_poll') return await opDmPoll(p, now);
+    if (op === 'dmread' || op === 'dm_read') return await opDmRead(p, now);
 
     if (op === 'submit') {
       const track = pick(p.track || '', 32);

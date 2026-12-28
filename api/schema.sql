@@ -95,6 +95,23 @@ CREATE TABLE IF NOT EXISTS `lb_invites` (
   KEY `idx_from_code` (`from_pid`, `code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 好友私信（cid 为客户端幂等 id；read 为接收方已读标记）
+CREATE TABLE IF NOT EXISTS `lb_dms` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `from_pid` VARCHAR(64) NOT NULL,
+  `to_pid` VARCHAR(64) NOT NULL,
+  `from_name` VARCHAR(32) NOT NULL DEFAULT '',
+  `text` VARCHAR(400) NOT NULL,
+  `cid` VARCHAR(48) DEFAULT NULL,
+  `ts` BIGINT NOT NULL,
+  `read` TINYINT(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_dm_cid` (`cid`),
+  KEY `idx_dm_inbox` (`to_pid`, `from_pid`, `read`),
+  KEY `idx_dm_pair_ts` (`from_pid`, `to_pid`, `ts`),
+  KEY `idx_dm_ts` (`ts`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 云端账号（密码/密保均为 scrypt 哈希）
 CREATE TABLE IF NOT EXISTS `lb_users` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
