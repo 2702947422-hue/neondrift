@@ -30,8 +30,8 @@ public sealed class ApiEndpoint
     private readonly ILogger<ApiEndpoint> _logger;
 
     public ApiEndpoint(
-        LeaderboardService leaderboard, RoomService rooms, SocialService social, AccountService accounts,
-        RechargeService recharge, Database db, ApiOptions options, ILogger<ApiEndpoint> logger)
+        LeaderboardService leaderboard, RoomService rooms, SocialService social, MessageService messages,
+        AccountService accounts, RechargeService recharge, Database db, ApiOptions options, ILogger<ApiEndpoint> logger)
     {
         (_leaderboard, _accounts, _recharge, _db, _options, _logger) = (leaderboard, accounts, recharge, db, options, logger);
 
@@ -54,6 +54,9 @@ public sealed class ApiEndpoint
             ["frienddel"] = social.RemoveFriendAsync,
             ["invite"] = social.InviteAsync,
             ["inviteack"] = social.AcknowledgeInvitesAsync,
+            ["dmsend"] = messages.SendAsync,
+            ["dmpoll"] = messages.PollAsync,
+            ["dmread"] = messages.MarkReadAsync,
         }.ToFrozenDictionary();
     }
 

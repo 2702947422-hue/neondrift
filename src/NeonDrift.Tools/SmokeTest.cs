@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace NeonDrift.Tools;
 
-/// <summary>对运行中的接口走一遍核心链路：榜单、账号、点券、好友、房间、邀请。</summary>
+/// <summary>对运行中的接口走一遍核心链路：榜单、账号、点券、好友、私信、房间、邀请。</summary>
 internal static class SmokeTest
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
@@ -61,6 +61,20 @@ internal static class SmokeTest
         Check("A 添加 B 为好友", Ok(r) && Any(r["friends"], "pid", pidB), r);
         r = await Call(new { op = "social", pid = pidB, name = "B" });
         Check("B 的好友列表出现 A（双向）", Any(r["friends"], "pid", pidA), r);
+
+        var cid = "cid-" + now;
+        r = await Call(new { op = "dmsend", pid = pidA, to = pidB, name = "A", text = "晚上跑山？", cid });
+        Check("A 给 B 发私信（失败多半是没执行 dm.sql）", Ok(r), r);
+        r = await Call(new { op = "dmsend", pid = pidA, to = pidB, name = "A", text = "晚上跑山？", cid });
+        Check("重发同一条也算成功", Ok(r), r);
+        r = await Call(new { op = "dmpoll", pid = pidB, after = 0 });
+        Check("B 只收到一条，未读 1", r["msgs"]?.AsArray().Count == 1 && Text(r["msgs"]?[0]?["m"]) == "晚上跑山？" && (int?)r["unread"]?[pidA] == 1, r);
+        var lastId = (long?)r["maxId"] ?? 0;
+        await Call(new { op = "dmread", pid = pidB, peer = pidA });
+        r = await Call(new { op = "dmpoll", pid = pidB, after = lastId });
+        Check("已读后没有新消息和未读", r["msgs"]?.AsArray().Count == 0 && r["unread"]?.AsObject().Count == 0, r);
+        r = await Call(new { op = "dmsend", pid = pidA, to = "pid-c-" + now, name = "A", text = "你好" });
+        Check("不是好友不能发私信", Text(r["error"]).Contains("好友"), r);
 
         r = await Call(new { op = "roomcreate", pid = pidA, name = "A", track = "neon", laps = 3 });
         var room = Text(r["room"]?["code"]);

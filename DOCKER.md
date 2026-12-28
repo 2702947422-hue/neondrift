@@ -63,10 +63,11 @@ ln -sf /etc/neondrift/api.env docker/api.env
 mysql -h <RDS内网地址> -P3306 -u <管理员账号> -p < database/schema.sql
 ```
 
-从没有点券充值的旧版本升级时，改为执行补表脚本（只新增 3 张表，可重复执行），再重新构建：
+从旧版本升级时，改为执行缺的补表脚本（只新增表，可重复执行），再重新构建：
 
 ```bash
-mysql -h <RDS内网地址> -P3306 -u <管理员账号> -p < database/recharge.sql
+mysql -h <RDS内网地址> -P3306 -u <管理员账号> -p < database/recharge.sql   # 点券充值，3 张表
+mysql -h <RDS内网地址> -P3306 -u <管理员账号> -p < database/dm.sql         # 好友私信，1 张表
 ```
 
 确认表已建好：

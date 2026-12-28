@@ -7,8 +7,9 @@
 | `src/NeonDrift.Api/` | 接口服务：ASP.NET Core + MySqlConnector + Dapper |
 | `src/NeonDrift.Tools/` | 运维工具：旧库导出、导入 MySQL、上线冒烟 |
 | `tests/NeonDrift.Api.Tests/` | 单元测试 |
-| `database/schema.sql` | 11 张表（排行榜、房间、玩家、好友、邀请、账号、登录令牌、点券钱包、充值订单、点券流水） |
+| `database/schema.sql` | 12 张表（排行榜、房间、玩家、好友、邀请、私信、账号、登录令牌、点券钱包、充值订单、点券流水） |
 | `database/recharge.sql` | 已有数据库升级用：只补充值相关的 3 张表，可重复执行 |
+| `database/dm.sql` | 已有数据库升级用：只补好友私信 1 张表，可重复执行 |
 | `api.env.example` | systemd 部署用的环境变量模板 |
 | `neondrift-api.service` | systemd 常驻配置 |
 | `nginx/neondrift.conf` | 静态前端 + `/lbapi` 反向代理 |
@@ -60,10 +61,11 @@ mysql -h <RDS内网地址> -P3306 -u neondrift -p
 mysql -h <RDS内网地址> -u <管理员> -p < database/schema.sql
 ```
 
-数据库已经在用、只是升级到带点券充值的版本时，先执行补表脚本再更新程序（只新增 3 张表，不动已有数据）：
+数据库已经在用时，先执行缺的补表脚本再更新程序（只新增表，不动已有数据，重复执行也没事）：
 
 ```bash
-mysql -h <RDS内网地址> -u <管理员> -p < database/recharge.sql
+mysql -h <RDS内网地址> -u <管理员> -p < database/recharge.sql   # 点券充值，3 张表
+mysql -h <RDS内网地址> -u <管理员> -p < database/dm.sql         # 好友私信，1 张表
 ```
 
 **演示支付**：目前没有接入微信 / 支付宝，充值走“演示支付”，不花钱直接到账，默认开启。

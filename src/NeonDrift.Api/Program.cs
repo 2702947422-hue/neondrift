@@ -31,6 +31,7 @@ builder.Services
     .AddSingleton<LiveRooms>()
     .AddSingleton<RoomService>()
     .AddSingleton<SocialService>()
+    .AddSingleton<MessageService>()
     .AddSingleton<AccountService>()
     .AddSingleton<RechargeService>()
     .AddSingleton<ApiEndpoint>()
