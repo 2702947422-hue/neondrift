@@ -33,7 +33,8 @@ const INV_URL = 'lb_invites';
 const DM_URL = 'lb_dms';
 
 const MAX_PLAYERS = 5;
-const SEASON_MS = 3 * 86400e3; // 排行榜每 3 天一期（跨期自动清空重排）
+const SEASON_MS = 7 * 86400e3; // 排行榜一周一期（每周一 0 点北京时间换期，跨期自动清空重排）
+const SEASON_ANCHOR = Date.UTC(1970, 0, 4, 16, 0, 0); // 1970-01-05 00:00 CST = 周一，用来把换期对齐到每周一
 const LOBBY_TTL = 25000;     // 大厅超过 25s 没心跳视为离开
 const RACE_TTL = 120000;     // 比赛中 2 分钟没心跳视为掉线（保留成绩）
 const ROOM_TTL = 3 * 3600e3; // 3 小时前的房间顺手清掉
@@ -287,11 +288,11 @@ const pgInv = (path, init) => pg(INV_URL, path, init);
 const pgDm = (path, init) => pg(DM_URL, path, init);
 
 function seasonOf(now) {
-  return Math.floor(now / SEASON_MS);
+  return Math.floor((now - SEASON_ANCHOR) / SEASON_MS);
 }
 function seasonMeta(now) {
   const idx = seasonOf(now);
-  return { season: idx, seasonMs: SEASON_MS, seasonEndsAt: (idx + 1) * SEASON_MS };
+  return { season: idx, seasonMs: SEASON_MS, seasonEndsAt: SEASON_ANCHOR + (idx + 1) * SEASON_MS };
 }
 
 async function top(track, limit, season) {
